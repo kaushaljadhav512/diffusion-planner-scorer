@@ -8,8 +8,8 @@ Slides for the 5-minute project video (course guidelines: title slide, problem, 
 - PowerPoint: [`learning_to_pick_the_plan.pptx`](learning_to_pick_the_plan.pptx), exported from the live deck on
   2026-11-28, speaker notes included
 - Live deck (present, edit, export to PDF or PowerPoint): https://claude.ai/artifact/3Z7r6adEcaYUCKn2wTHzBD
-- Source snapshot: `deck.json` (slide order, sections, fonts), `deck.css` (shared styles) and one HTML file per slide
-  in `slides/`. Each slide's `<aside>` is its timed speaker script.
+- The speaker notes of each slide are its timed script. The deck's HTML source was removed on 2026-11-28; it is in git
+  history (commit `24cf647` on `main`).
 
 Numbers on the slides come from `docs/run_status.md` (closed-loop results, clean timings) and
 `docs/s1_closed_loop_diagnosis.md`. The three copies are independent: edits in the live deck or in Google Slides do
