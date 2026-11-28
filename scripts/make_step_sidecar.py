@@ -81,8 +81,19 @@ def pack(per_step, ego_state, match: bool, max_diff: float):
     )
 
 
+def load_on_cpu():
+    """The logs pickle the planner, DP's CUDA tensors included; load them on the CPU (the replay never uses them)."""
+    import io
+
+    import torch
+    import torch.storage
+
+    torch.storage._load_from_bytes = lambda b: torch.load(io.BytesIO(b), map_location="cpu", weights_only=False)
+
+
 def one_scenario(job):
     scen_dir, simlog, out = job
+    load_on_cpu()
     try:
         return replay(scen_dir, simlog, Path(out))
     except Exception:
