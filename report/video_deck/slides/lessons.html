@@ -1,0 +1,25 @@
+<section id="lessons">
+<p class="eyebrow">DISCUSSION</p>
+<h2>What worked, what did not, and where it fails</h2>
+<div class="cards">
+<div class="card in" style="--i:0">
+<h3>Worked</h3>
+<p style="font-size:26px;">One token per step: collision pair accuracy 0.57 → 0.78.</p>
+<p style="font-size:26px; margin-top:14px;">Exact lane values: drivable 0.57 → 0.66.</p>
+<p style="font-size:26px; margin-top:14px;">Speed-capped progress: +1.24 CLS.</p>
+</div>
+<div class="card in" style="--i:1">
+<h3>Did not</h3>
+<p style="font-size:26px;">Finer lane tokens, segment pooling, dense analytic labels, a classifier head: no gain (3 seeds each).</p>
+<p style="font-size:26px; margin-top:14px;">Offline regret misled twice: −29% regret, no CLS gain.</p>
+</div>
+<div class="card warm in" style="--i:2">
+<h3>Failure case</h3>
+<p style="font-size:26px;">Pedestrian crossings: S1 rates colliding and safe plans alike, so the faster one wins; it hits the pedestrian in every seed.</p>
+<p style="font-size:26px; margin-top:14px;">Collisions: 2.45 of its 2.92-point gap.</p>
+</div>
+</div>
+<p class="small-note">Pair accuracy: how often a plan that passes a metric is rated above one that fails it (0.5 = chance).</p>
+<div class="foot"><p>Learning to Pick the Plan</p><p class="pg"></p></div>
+<aside>[3:45–4:30] What worked: one token per future state raised collision-ranking pair accuracy from 0.57 to 0.78, exact lane values per step fixed much of drivable area, and the speed-capped progress target added 1.2 points. What did not: finer lane tokens, segment pooling, dense analytic labels and a classifier head gave no gain over three seeds. And offline regret misled us twice; one change cut regret by 29 percent with no closed-loop gain, so closed loop decides. Our main failure case is pedestrian crossings: the model rates colliding and safe plans about equally, so the faster plan wins and it hits the pedestrian in every seed. Collisions explain 2.45 of the 2.92-point gap, and in one scene the pedestrian was not even in the planner’s input because it keeps only the ten nearest pedestrians.</aside>
+</section>

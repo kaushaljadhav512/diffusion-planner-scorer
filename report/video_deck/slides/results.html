@@ -1,0 +1,17 @@
+<section id="results">
+<p class="eyebrow">RESULTS</p>
+<h2>S1-EP is our best learned selector, still 1.7 CLS below PDM+SL</h2>
+<div class="bars" style="gap:14px;">
+<div class="bar-row in" style="--i:0"><p class="bar-lbl">Ceiling (not deployable)</p><div class="bar-track" style="width:700px;"><div class="bar" style="width:609px; background:#C9CED8;"></div></div><p class="bar-val">79.83 ± 0.45</p></div>
+<div class="bar-row in" style="--i:1"><p class="bar-lbl">PDM+SL, ego-speed progress</p><div class="bar-track" style="width:700px;"><div class="bar rule" style="width:558px;"></div></div><p class="bar-val">79.17 ± 0.58</p></div>
+<div class="bar-row in" style="--i:2"><p class="bar-lbl">PDM+SL (teacher)</p><div class="bar-track" style="width:700px;"><div class="bar rule" style="width:507px;"></div></div><p class="bar-val">78.52 ± 0.51</p></div>
+<div class="bar-row in" style="--i:3"><p class="bar-lbl">Vanilla Diffusion Planner</p><div class="bar-track" style="width:700px;"><div class="bar" style="width:422px;"></div></div><p class="bar-val">77.43 ± 0.43</p></div>
+<div class="bar-row in" style="--i:4"><p class="bar-lbl"><b>S1-EP (ours, best learned)</b></p><div class="bar-track" style="width:700px;"><div class="bar ours" style="width:376px;"></div></div><p class="bar-val ours">76.84 ± 1.75</p></div>
+<div class="bar-row in" style="--i:5"><p class="bar-lbl">S1 (ours)</p><div class="bar-track" style="width:700px;"><div class="bar" style="width:280px; background:#E9B58A;"></div></div><p class="bar-val">75.60 ± 1.43</p></div>
+<div class="bar-row in" style="--i:6"><p class="bar-lbl">w6 (ours)</p><div class="bar-track" style="width:700px;"><div class="bar" style="width:274px; background:#E9B58A;"></div></div><p class="bar-val">75.52 ± 2.25</p></div>
+<div class="bar-row in" style="--i:7"><p class="bar-lbl">First sample, no selection</p><div class="bar-track" style="width:700px;"><div class="bar" style="width:244px;"></div></div><p class="bar-val">75.13 ± 0.68</p></div>
+</div>
+<p class="small-note">Mean ± sd over 3 seeds, Test14-hard-100, K = 16. Bars start at 72. Blue: rule-based; orange: ours.</p>
+<div class="foot"><p>Closed-loop score, non-reactive agents</p><p class="pg"></p></div>
+<aside>[2:55–3:25] These are closed-loop results, each the mean of three seeds. Our best learned selector, S1-EP, scores 76.8: 1.2 above our earlier S1 and well above taking the first sample, but still 1.7 below PDM+SL, and slightly below the vanilla planner. Retraining with the computed, speed-capped progress helped in every seed. The same progress rule applied to PDM+SL reaches 79.2, and with the human driver’s true progress, a non-deployable ceiling, 79.8. So scoring progress well is worth more than a point, and the remaining gap for our model is elsewhere, as the next slides show.</aside>
+</section>

@@ -1,0 +1,21 @@
+<section id="pipeline">
+<p class="eyebrow">APPROACH</p>
+<h2>Score all 16 candidates in one forward pass, drive the best</h2>
+<div class="flow">
+<div class="node in" style="--i:0"><p class="nt">Scene</p><p class="nd">32 agents, 70 lanes, route, in the car’s frame</p></div>
+<x-connector head="end"></x-connector>
+<div class="node in" style="--i:1"><p class="nt">Diffusion Planner</p><p class="nd">frozen; samples 16 plans, 8 s each</p></div>
+<x-connector head="end"></x-connector>
+<div class="node key in" style="--i:2"><p class="nt">Learned verifier</p><p class="nd">predicts 6 metric probabilities per plan</p></div>
+<x-connector head="end"></x-connector>
+<div class="node in" style="--i:3"><p class="nt">nuPlan score</p><p class="nd">safety gates × weighted progress, TTC, speed limit, comfort</p></div>
+<x-connector head="end"></x-connector>
+<div class="node end in" style="--i:4"><p class="nt">Drive the best</p><p class="nd">every 0.1 s, closed loop</p></div>
+</div>
+<div class="offline in" style="--i:5">
+<p class="tag">OFFLINE, ONCE</p>
+<p>PDM+SL simulates and scores the same 16 candidates in 59,760 recorded steps. Its per-metric scores are the verifier’s training labels.</p>
+</div>
+<div class="foot"><p>Learning to Pick the Plan</p><p class="pg"></p></div>
+<aside>[1:30–1:50] Here is the pipeline. At every planning step, the frozen Diffusion Planner reads the scene and samples 16 plans. Our verifier scores all 16 in one forward pass: it predicts the probability that each plan passes nuPlan’s safety and comfort metrics. We combine those with the same formula nuPlan uses, safety gates times a weighted sum, and drive the highest-scoring plan. Offline, once, PDM+SL scored the same candidates, and those scores are our training labels.</aside>
+</section>

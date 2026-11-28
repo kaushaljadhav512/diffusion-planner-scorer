@@ -1,0 +1,22 @@
+<section id="conclusion" class="dark">
+<p class="eyebrow">CONCLUSIONS</p>
+<h2>A learned verifier picks 4× faster; collision ranking is the gap to close</h2>
+<div class="cols">
+<div class="col-wide">
+<div class="choices">
+<div class="choice in" style="--i:0"><p class="chip acc">1</p><p>Selecting among diffusion samples helps: rule-based PDM+SL gains 3.4 CLS over the first sample.</p></div>
+<div class="choice in" style="--i:1"><p class="chip acc">2</p><p>Our verifier S1-EP selects 4× faster than PDM+SL but trails it by 1.7 CLS, mostly on collisions.</p></div>
+<div class="choice in" style="--i:2"><p class="chip acc">3</p><p>How progress is scored is worth over a point; judge selectors in closed loop, not by offline regret.</p></div>
+</div>
+</div>
+<div class="col">
+<div class="formula in" style="--i:3; background:#22335A;">
+<p class="ft">NEXT STEPS</p>
+<p>Per-step collision and TTC labels with a pairwise collision loss (training now).</p>
+<p style="margin-top:14px;">Per-step distances to nearby agents, beyond the 10-pedestrian cap.</p>
+<p style="margin-top:14px;">Full Test14-hard and reactive traffic.</p>
+</div>
+</div>
+</div>
+<aside>[4:30–4:55] To conclude: choosing among a diffusion planner’s samples clearly helps, with rule-based selection gaining 3.4 points. Our learned verifier makes that choice four times faster, but still trails the rules by 1.7 points, mostly because it cannot tell which plans collide within a scene. We also learned that how progress is scored matters more than forecasting, and that only closed-loop evaluation can be trusted. Next, we are training with per-step collision labels and a pairwise collision loss, adding exact distances to nearby agents, and running the full benchmark with reactive traffic. Thank you.</aside>
+</section>
