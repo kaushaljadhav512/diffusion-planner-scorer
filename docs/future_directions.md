@@ -31,8 +31,9 @@ pedestrian in `159942fd13675580`.
 progress and nothing rewards moving off. Try a minimum E (for example the lower of the candidates' median progress and
 speed limit × 4 s).
 
-**4. Scale-out of the winner.** Full Test14-hard (272 scenarios), reactive agents, and selection time per step against
-PDM+SL's 44 ms, including S1's lane-feature cost.
+**4. Scale-out of the winner.** Full Test14-hard (272 scenarios) and reactive agents. Speed is measured: S1-EP selects
+in 7.7 ms per step against PDM+SL's 30.6 ms at K = 16 ([run_status.md](run_status.md), "Speed"); passing the sampler's
+encoding (−2.2 ms) and faster lane features (11 ms of 15.5 at K = 64) would widen that.
 
 Each training run is 3 seeds of about 2.3 h on aegis, followed by 3 closed-loop runs.
 

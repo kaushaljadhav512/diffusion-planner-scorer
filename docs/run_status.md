@@ -30,24 +30,25 @@ Also: `results/expert_progress_oracle.md` (`oracle_ep`), `scripts/diag/README.md
 Non-reactive CLS unless noted; open-loop score (OLS) where run. Noise 1.5 unless noted. Tables:
 `results/selectors_test14-hard_seeds.csv` (per config, with per-metric means), `results/selectors_test14-hard_runs.csv`
 (per run), `results/open_loop_test14-hard-100.csv` (OLS per metric). Differences under about 1.5 CLS between 3-seed
-means are within seed noise.
+means are within seed noise. Select ms / step: median time to pick among the 16 candidates per planning step, measured
+without contention (see "Speed" below); — = not timed cleanly.
 
-| Selector | What it is | CLS (mean ± sd) | OLS | Deployable |
-| --- | --- | --- | --- | --- |
-| `oracle_ep` | PDM with logged agent futures, progress vs the human's logged progress | 80.14 ± 0.35 | | no |
-| `pdm_sl_ep` | PDM+SL, progress vs the human's logged progress (true-E ceiling) | 79.83 ± 0.45 | | no |
-| `pdm_sl_ep_cv` | PDM+SL, progress vs ego speed × 4 s | **79.17 ± 0.58** | | yes, best deployable |
-| `oracle_sl` | PDM+SL with logged agent futures | 78.76 ± 0.57 | | no |
-| `pdm_sl_ep_median` | PDM+SL, progress vs median of the candidates' progress | 78.73 ± 0.62 | | yes |
-| `pdm_sl` | PDM-Closed scoring + speed-limit metric, CLS weights (the verifier's teacher) | 78.52 ± 0.51 | 67.99 ± 0.60 | yes |
-| `pdm_sl_ep_ca` | PDM+SL, progress vs constant-acceleration estimate | 78.16 ± 0.66 | | yes |
-| `pdm_sl_ep_first` | PDM+SL, progress vs candidate 0 (noise 0.5 / 1.5) | 77.83 ± 0.37 | | yes |
-| vanilla DP | candidate 0 at noise 0.5 | 77.43 ± 0.43 | | yes |
-| **S1-EP** | S1 retrained, `--progress-mode ep_cv` | **76.84 ± 1.75** | | yes, best learned |
-| S1 | per-step verifier + 14 lane values per step | 75.60 ± 1.43 | 64.17 ± 0.88 | yes |
-| S1 + E at inference | S1 checkpoints, `verifier_ep_cv`, no retraining | 75.53 ± 0.79 | | yes |
-| w6 | per-step verifier | 75.52 ± 2.25 | 64.36 ± 1.70 | yes |
-| `first` | candidate 0 at noise 1.5 | 75.13 ± 0.68 | 67.58 ± 1.56 | yes |
+| Selector | What it is | CLS (mean ± sd) | OLS | Select ms / step | Deployable |
+| --- | --- | --- | --- | --- | --- |
+| `oracle_ep` | PDM with logged agent futures, progress vs the human's logged progress | 80.14 ± 0.35 |  | — | no |
+| `pdm_sl_ep` | PDM+SL, progress vs the human's logged progress (true-E ceiling) | 79.83 ± 0.45 |  | — | no |
+| `pdm_sl_ep_cv` | PDM+SL, progress vs ego speed × 4 s | **79.17 ± 0.58** |  | — | yes, best deployable |
+| `oracle_sl` | PDM+SL with logged agent futures | 78.76 ± 0.57 |  | — | no |
+| `pdm_sl_ep_median` | PDM+SL, progress vs median of the candidates' progress | 78.73 ± 0.62 |  | — | yes |
+| `pdm_sl` | PDM-Closed scoring + speed-limit metric, CLS weights (the verifier's teacher) | 78.52 ± 0.51 | 67.99 ± 0.60 | 30.6 | yes |
+| `pdm_sl_ep_ca` | PDM+SL, progress vs constant-acceleration estimate | 78.16 ± 0.66 |  | — | yes |
+| `pdm_sl_ep_first` | PDM+SL, progress vs candidate 0 (noise 0.5 / 1.5) | 77.83 ± 0.37 |  | — | yes |
+| vanilla DP | candidate 0 at noise 0.5 | 77.43 ± 0.43 |  | 0.02 | yes |
+| **S1-EP** | S1 retrained, `--progress-mode ep_cv` | **76.84 ± 1.75** |  | **7.7** | yes, best learned |
+| S1 | per-step verifier + 14 lane values per step | 75.60 ± 1.43 | 64.17 ± 0.88 | 6.9 | yes |
+| S1 + E at inference | S1 checkpoints, `verifier_ep_cv`, no retraining | 75.53 ± 0.79 |  | — | yes |
+| w6 | per-step verifier | 75.52 ± 2.25 | 64.36 ± 1.70 | 4.2 | yes |
+| `first` | candidate 0 at noise 1.5 | 75.13 ± 0.68 | 67.58 ± 1.56 | 0.02 | yes |
 
 - Reactive CLS: `pdm_sl` 74.18 ± 0.26, `first` 73.00 ± 0.52 (verifiers not run reactive).
 - Full Test14-hard (272 scenarios): vanilla DP 74.63 NR / 68.63 R (paper 75.99 / 69.22); `pdm_sl` at noise 1.5
@@ -57,6 +58,34 @@ means are within seed noise.
 - Offline validation regret (cv labels, split seed 0, 5,970 samples; lower is better, random 0.0625): w5 0.0370, w6
   0.0352, w7 classifier 0.0364, S1 0.0324 ± 0.0010, S2 0.0327. S1-EP 0.0196 ± 0.0009 against its own (different)
   target, so not comparable.
+
+## Speed (2026-11-28, clean)
+
+Single-worker closed-loop simulations on aegis (RTX 5080) with nothing else on the GPU or CPU, the same 10 scenarios
+(Test14-hard-100, first 10), non-reactive, noise 1.5, seed 0; the planner's own timer with CUDA sync. Medians over
+scenarios of each scenario's median, ms per planning step (`results/runtime_selectors_sim.csv`,
+`scripts/batches/run_timing.sh`). DP sampling is 25.5–26.0 ms at K = 16 in every run, the same as in isolation, so the
+runs were uncontended.
+
+| Selector | Select, K = 4 | Select, K = 16 | Select, K = 64 | Whole step, K = 16 |
+| --- | --- | --- | --- | --- |
+| `first` | | 0.02 | | 65.6 |
+| w6 | | 4.2 | | 69.5 |
+| S1 | | 6.9 | | 72.4 |
+| **S1-EP** | 6.6 | **7.7** | 16.8 | 73.4 |
+| `pdm_sl` | 16.8 | 30.6 | 88.3 | 98.8 |
+| S1-EP speed-up over `pdm_sl` | 2.5× | **4.0×** | 5.3× | 25 ms saved |
+
+- Means over steps are higher for `pdm_sl` (36.7 ms at K = 16, 118.9 at K = 64) and unchanged for the verifiers, so
+  the speed-up on means is 4.7× at K = 16 and 7.1× at K = 64. PDM's cost grows with K; S1-EP's nearly flat until its
+  lane features grow at K = 64.
+- Breakdown (`results/runtime_selectors_micro.csv`, `scripts/bench_selectors.py`, 50 cached scenes): at K = 16 S1-EP's
+  6.5 ms forward pass is 2.9 ms of per-step lane features and 2.2 ms of its own DP encoder pass; route progress adds
+  0.7 ms on CPU. At K = 64 the lane features take 11.2 ms of 15.5. Passing the sampler's encoding to the selector
+  (not wired yet) saves about 2.2 ms; batching the lane features is the main remaining cost.
+- The older grid timings (`select_ms` in `results/selectors_test14-hard_*.csv`) come from many workers sharing one GPU
+  and are not comparable: GPU work (the verifiers) queues behind other workers, PDM's CPU work mostly does not, so
+  they showed S1-EP at 42.6 ms against `pdm_sl`'s 43.9.
 
 ## What we learned (2026-11-25 to 11-28)
 
@@ -88,7 +117,8 @@ means are within seed noise.
    pedestrian under a constant-velocity forecast, from the full observation) and a within-scene pairwise collision loss.
 2. Agent input: pick agents by distance to the candidate paths, or lift the 10-pedestrian cap for the verifier.
 3. A minimum E for a stopped ego (route progress: S1-EP 89.6% vs PDM+SL 93.3%).
-4. S1-EP on the full Test14-hard and with reactive agents; benchmark selection time per step against PDM+SL (44 ms).
+4. S1-EP on the full Test14-hard and with reactive agents. Speed is measured (4.0× faster selection than PDM+SL at
+   K = 16); remaining: pass the sampler's encoding to the selector and speed up the lane features.
 5. Unchecked: the left-turn route errors (`0cd6cff135c25fa9`) and the intersection collision (`40e1f34c92255a0e`).
 
 ## Where things live (aegis)
