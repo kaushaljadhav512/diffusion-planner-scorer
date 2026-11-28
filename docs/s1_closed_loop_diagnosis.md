@@ -1,6 +1,6 @@
 # S1 Closed-Loop Diagnosis
 
-Nov 27, 2026 · @Kaushal · Markdown snapshot of the Claude Doc https://claude.ai/artifact/VGXMAcTbjSDsHi17aP6biy
+Nov 27, 2026. Closed-loop numbers here are S1's; S1-EP's are in [run_status.md](run_status.md).
 
 S1 trails PDM+SL by 2.92 CLS (non-reactive, Test14-hard-100, 3 seeds), and two pedestrian-crossing scenarios carry two-thirds of that gap: S1 picks faster plans and hits a pedestrian in every seed.
 
@@ -79,7 +79,7 @@ A rerun of both scenarios with a probe selector (S1, seed 0; it reproduces the o
 
 - **Progress decided the pick.** Averaged over the failing steps where S1 and PDM+SL pick differently, the progress term shifts the log of S1's combined score toward its own pick by +0.093 and +0.041, while the collision term shifts it by +0.002 and −0.002. PDM+SL's labels reject the same picks through collision. At step 0 of `e94b99e48b355de6`, S1's pick makes 9.3 m of progress against 4.2 m for PDM+SL's, S1 rates them 0.96 and 0.97 collision-free, and wins 0.655 to 0.598 on progress alone.
 - **In `159942fd13675580` the decisive steps are the first second or so:** after about step 11 PDM+SL itself finds no collision-free candidate. S1 ranks the few early pairs correctly but by about 0.01, which progress outweighs, and the pedestrian leaves its input from step 6.
-- **The collision head predicts how risky the scene is, not which candidate collides.** This is the within-scene ranking problem named in Learned Verifier: Future Directions; the within-scene pairwise loss and per-step agent scalars target it directly.
+- **The collision head predicts how risky the scene is, not which candidate collides.** This is the within-scene ranking problem named in [future_directions.md](future_directions.md); the within-scene pairwise loss and per-step agent scalars target it directly.
 
 ## Open-loop miss-rate failures
 
@@ -96,26 +96,18 @@ The open-loop drop is a separate, smaller problem: wrong route choices at turns,
 - `0cd6cff135c25fa9`, a left turn, fails with both verifiers in all 3 seeds and never with PDM+SL or `first`. In closed loop it is also S1's drivable-area failure in seeds 1 and 2.
 - Overlap with closed loop is small: of the 13 scenarios where S1 loses more than 5 points in closed loop, 2 also have extra verifier miss failures.
 
-## Hypotheses and next steps
+## Causes and what was done about them
 
-The pedestrian checks point to a scoring weakness first and the 10-pedestrian cap second; the speed-bias hypothesis is not tested yet.
+The pedestrian checks point to a scoring weakness first and the 10-pedestrian cap second.
 
-- **No per-step agent geometry.** S1's step tokens carry 14 exact lane values per step but nothing exact about agents: it judges a conflict only through cross-attention to Diffusion Planner's pooled agent tokens. In `e94b99e48b355de6` the pedestrian is visible and the conflict is within 4 s on 50 of 59 steps, yet S1 keeps picking that plan. Lane scalars lifted drivable pair accuracy from 0.57 to 0.66; agent scalars are the same fix for collisions.
-- **Speed bias from the progress label (untested).** The training label scores progress against the fastest of the 16 candidates, which rewards speed. PDM+SL uses the same term, but its collision check is exact, so speed rarely wins. With a fuzzier collision estimate, S1's picks tip toward speed. The expert-relative progress target (`oracle_ep`) removes this reward.
-- **The 10-pedestrian cap (confirmed in one scene).** In `159942fd13675580` the pedestrian S1 hits is outside its input on 27 of 52 steps, while S1 accelerates. PDM+SL checks every agent.
-
-**Next steps**
-
-- [ ] Per-step agent scalars: for each step, the gap from ego's footprint to the nearest vehicle and the nearest pedestrian or cyclist under a constant-velocity forecast, from the full observation, not only DP's 32 agents. Same pattern as S1's `--step-lane scalars`; check first how many training samples have pedestrian collision labels.
-- [ ] Agent slots: choose agents by distance to the candidate paths instead of to ego, or raise the 10-pedestrian cap for the verifier's own agent input.
-- [ ] Expert-relative progress target: regenerate labels from `expert-progress-labels` and retrain S1 (see Learned Verifier: Future Directions).
-- [ ] Hybrid test: PDM+SL's safety metrics × progress against an estimate of the human's progress (median progress of DP's 16 candidates). One closed-loop batch.
-- [ ] Comfort as any-step: the readout fix listed in Learned Verifier: Future Directions targets the second-largest cause (−0.63 CLS).
-- [ ] Left-turn route choice (`0cd6cff135c25fa9`) and the intersection collision (`40e1f34c92255a0e`): not yet checked.
+- **No per-step agent geometry (open).** S1's step tokens carry 14 exact lane values per step but nothing exact about agents: it judges a conflict only through cross-attention to Diffusion Planner's pooled agent tokens. In `e94b99e48b355de6` the pedestrian is visible and the conflict is within 4 s on 50 of 59 steps, yet S1 keeps picking that plan. Lane values lifted drivable pair accuracy from 0.57 to 0.66; per-step agent values, per-step collision labels and a pairwise collision loss are the planned fix ([future_directions.md](future_directions.md)).
+- **Speed bias from the progress label (tested).** S1's label scores progress against the fastest of the 16 candidates, which rewards speed. S1-EP removes that reward (progress capped at the ego's constant-velocity progress): comfort rose 7 points, but collision-free and TTC did not move, so the collision head itself is the problem.
+- **The 10-pedestrian cap (confirmed in one scene, open).** In `159942fd13675580` the pedestrian S1 hits is outside its input on 27 of 52 steps, while S1 accelerates. PDM+SL checks every agent.
+- **Not yet checked:** the left-turn route choice (`0cd6cff135c25fa9`) and the intersection collision (`40e1f34c92255a0e`).
 
 ## Data and scripts
 
 - Closed loop: Test14-hard-100, non-reactive, K = 16, noise 1.5, seeds 0–2, run 2026-11-25 (`first`, `pdm_sl`, S1, w6). Open loop: same settings, run 2026-11-26.
 - Checkpoints: S1 `dps-step-lane-features/runs/s1_step_lane_scalars/seed<s>/best.pt`, w6 `dps-timestep-verifier/runs/w6_timestep/seed<s>/best.pt`; the verifier seed equals the sampling seed.
 - Seed-0 simulation logs kept for S1, w6 and `pdm_sl`; the others' logs were deleted in the 2026-11-26 cleanup, scores kept.
-- Scripts and outputs on aegis in `~/IDL_project/dps-closed-loop/runs/diag/` (copied into the repo on 2026-11-28: scripts in scripts/diag/, outputs in results/diag/): `diag_scenarios.py` (per-scenario causes, open-loop misses), `diag_divergence.py` (collision types, first different pick), `diag_collision.py` (pedestrian visibility and hit timing), each with a `.txt` output, plus CSVs of per-scenario scores. The probe rerun: \`probe\_selector.py\` (the selector), \`run\_sim\_probe.sh\` (run\_sim.sh pointed at it), \`probe\_out/\<scenario>/\<step>.npz\` (per-step records), \`diag\_probe.py\` and \`diag\_probe.txt\` (analysis).
+- Scripts and outputs on aegis in `~/IDL_project/dps-closed-loop/runs/diag/` (copied into the repo on 2026-11-28: scripts in scripts/diag/, outputs in results/diag/): `diag_scenarios.py` (per-scenario causes, open-loop misses), `diag_divergence.py` (collision types, first different pick), `diag_collision.py` (pedestrian visibility and hit timing), each with a `.txt` output, plus CSVs of per-scenario scores. The probe rerun: `probe_selector.py` (the selector), `run_sim_probe.sh` (`run_sim.sh` pointed at it), `probe_out/<scenario>/<step>.npz` (per-step records), `diag_probe.py` and `diag_probe.txt` (analysis).

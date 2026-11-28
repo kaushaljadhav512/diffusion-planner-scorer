@@ -166,16 +166,6 @@ NR+R average CLS (oracle excluded, since it has no R result):
 From `results/per_scenario_test14-hard-100.csv`. "Consistent" means the scenario moved the same way against `first`
 in all three seeds; "insensitive" means no selector changes its score at any seed.
 
-| config | challenge | consistent gains | consistent losses | insensitive |
-|---|---|---|---|---|
-| `pdm`, noise 1.5 | NR | 36 | 16 | 34 |
-| `pdm_sl`, noise 1.5 | NR | 42 | 8 | 34 |
-| `pdm_sl`, mixed | NR | 42 | 10 | 34 |
-| `oracle`, noise 1.5 | NR | 40 | 16 | 34 |
-| `pdm`, noise 1.5 | R | 35 | 14 | 42 |
-| `pdm_sl`, noise 1.5 | R | 44 | 7 | 42 |
-| `pdm_sl`, mixed | R | 42 | 5 | 43 |
-
 - About a third of the scenarios (34 in NR, 42–43 in R) are insensitive: every candidate leads to the same outcome.
   Any selector, including the verifier, can only gain on the remaining two-thirds.
 - `pdm_sl` halves the consistent losses compared with `pdm` (16 → 8 in NR, 14 → 7 in R) while also adding gains.
@@ -239,7 +229,8 @@ cost. A verifier at oracle-level accuracy cannot be expected to beat `pdm_sl`, s
 ## 8. Caveats
 
 - **Subset, not the full benchmark.** All numbers come from the 100-scenario subset, which is easier than the full
-  Test14-hard (vanilla 77.4 vs 74.6 NR). Full-benchmark runs are task 4.1.
+  Test14-hard (vanilla 77.4 vs 74.6 NR). On the full 272 scenarios `pdm_sl` at noise 1.5 scores 75.90 ± 0.20 NR /
+  71.95 ± 0.53 R, against vanilla's 74.63 / 68.63.
 - **Three seeds.** Differences under ~1.5 CLS are within seed noise. This covers the mixed-vs-1.5 comparison and
   `pdm` vs `oracle`.
 - **`pdm_sl` at noise 0.5** has one seed only.
@@ -247,19 +238,6 @@ cost. A verifier at oracle-level accuracy cannot be expected to beat `pdm_sl`, s
   one scenario flips the CLS by ±20.
 - **Per-type numbers** rest on about 7 scenarios per type.
 - **The noise-1.0 dip** in NR is unexplained.
-
-## 9. Next steps
-
-1. Record the 2.4 decision in the project plan.
-2. Download one nuPlan train city archive to the GPU machine (tasks 1.1 / 2.5). No train or mini data is there yet,
-   and the disk has ~150 GB free.
-3. Build the `train-labels-2k` filter, run the 5-scenario smoke label run, then the full label run (~4 h, ~60k
-   samples) with noise 1.5 and `pdm_sl` (tasks 2.6–2.8).
-4. Label statistics (2.9): check the informative-sample rate. Since about a third of the test scenarios are
-   insensitive, expect a similar share of uninformative training samples.
-5. Overfit check on real labels (2.12), then full training (week 3).
-6. Confirm `test_mixed_noise_candidate0_matches_vanilla` with the real checkpoint (2.1). The closed-loop match in
-   4.1 already shows the property holds.
 
 ## Reproduce
 
@@ -275,5 +253,3 @@ python scripts/compare_scenarios.py --split test14-hard-100 --config dp_k16_pdm_
 python scripts/bench_runtime.py
 bash scripts/run_runtime_sweep.sh
 ```
-Run guides: [week1_evals.md](week1_evals.md), [week1_noise_sweep.md](week1_noise_sweep.md),
-[week2_runs.md](week2_runs.md).

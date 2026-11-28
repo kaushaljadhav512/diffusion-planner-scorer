@@ -1,4 +1,4 @@
-# Label sanity check (task 2.9)
+# Training labels
 
 Checks on the verifier training labels from the full run on `train-labels-2k` (task 2.8), before any training.
 Data: `results/label_stats.csv` (per scenario type), produced by `python scripts/label_stats.py
@@ -113,4 +113,23 @@ What these say:
 The labels pass the sanity checks for starting training: 78% of samples are informative, the first candidate
 leaves 0.051 of combined score on the table, and the failure metrics have enough positives and negatives
 (`drivable_area` fails in about 10% of candidates). The main bar for the verifier is the 0.012 PDM-style regret.
-Next: the overfit check (2.12), then training (3.1).
+
+## 7. Regenerating the labels and sidecars
+
+Needs a nuPlan train-split archive under `nuplan-v1.1/trainval/` (`setup/download_nuplan.sh`).
+
+```bash
+python scripts/make_train_filter.py        # writes diffusion_planner/config/scenario_filter/train-labels-2k.yaml
+SMOKE=5 SELECTOR=label NOISE=1.5 bash scripts/run_sim.sh dp_k train-labels-2k nr   # ~150 samples; delete before the full run
+SELECTOR=label NOISE=1.5 bash scripts/run_sim.sh dp_k train-labels-2k nr           # ~2.5 h, 59,760 samples, 4.6 GB
+python scripts/label_stats.py $NUPLAN_HOME/labels/train-labels-2k --csv results/label_stats.csv
+```
+
+`SELECTOR=label` (`LabelRecorder`) drives with `pdm_sl` and writes to `$NUPLAN_HOME/labels/<split>`. Keep the run's
+simulation logs: the sidecars below replay them.
+
+| Sidecar on aegis | What it holds | Built by |
+| --- | --- | --- |
+| `~/nuplan/labels/train-labels-2k-ego` | the human's logged speed and acceleration patched into `ego_current_state` (not the simulated ego's) | `scripts/patch_ego_state.py` |
+| `~/nuplan/labels/train-labels-2k-epcv` | simulated ego speed and computed route progress per candidate (S1-EP) | `scripts/make_epcv_sidecar.py` |
+| per-step collision and TTC labels (branch `per-step-labels`) | PDM's per-step events, checked against `metrics_cv` | `scripts/make_step_sidecar.py` |

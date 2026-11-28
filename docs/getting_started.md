@@ -4,7 +4,7 @@ Steps to take a fresh Ubuntu machine with an NVIDIA GPU to the point where it ca
 simulations. Budget about 1–2 hours, mostly installs and downloads. The [README](../README.md) has more
 detail on each step; this page is the checklist.
 
-When done, continue with [running the week 1 evals](week1_evals.md).
+When done, read [run_status.md](run_status.md) for the current state and how to run the selectors.
 
 ## 1. Check the machine
 

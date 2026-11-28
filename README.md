@@ -131,7 +131,7 @@ scripts/run_sim.sh            single closed-loop simulation (planner, split, nr|
 scripts/run_baselines.sh      grid of simulations followed by a summary
 scripts/summarize_results.py  results table with comparison against published scores
 scripts/plot_baseline.py      per-scenario-type CLS figure for the report
-docs/aws.md                   notes for running on AWS
+docs/                         project docs; start at docs/run_status.md
 results/                      committed result tables
 report/                       midterm/final report sources and figures, progress report PDF
 third_party/                  nuplan-devkit and tuplan_garage (created by bootstrap; not version-controlled)
