@@ -23,6 +23,11 @@ GPU per batch. They train the per-step drivable-area failure logit (the one the 
 per-corner off-lane logit and the step's overshoot in metres (geom_head, --corner-weight / --margin-weight). --analytic-only trains on them alone (pretraining);
 --init-from then fine-tunes on the PDM labels.
 
+Per-step PDM labels (timestep arch, --step-weight, a sidecar from scripts/make_step_sidecar.py among --sidecar): BCE
+of each per-step logit the metrics aggregate (collision, drivable area, driving direction and TTC failure; speed-limit
+compliance) against PDM's own per-step label, on samples whose replay matched (step_targets). Pair with --agg-tau
+below 1 so the smooth max over 41 steps does not inflate the candidate failure logit by log(41).
+
 for the verifier, First (candidate 0), Random (expected value), and PDM (argmax of the constant-velocity labels,
 i.e. what PDMSpeedLimitSelector picks). "informative" restricts to samples whose candidates are not all tied.
 """
@@ -42,7 +47,7 @@ from torch.utils.data import DataLoader
 from diffusion_planner.scorer.analytic_metrics import corner_lane_distance_torch
 from diffusion_planner.scorer.lane_features import STEP_LANE_MODES
 from diffusion_planner.scorer.dataset import LabelDataset, find_samples, split_by_scenario, subsample_scenarios
-from diffusion_planner.scorer.metrics import METRICS, combined_score
+from diffusion_planner.scorer.metrics import DIRECTION_COMPLIANCE_THRESHOLD, MAX_OVERSPEED, METRICS, combined_score
 from diffusion_planner.scorer.model import ANY_STEP, ARCHS, HORIZON, PROB_EPS, PROGRESS, PROGRESS_SCALE, Verifier
 from diffusion_planner.scorer.route_progress import constant_velocity_expert, expert_progress_score
 
@@ -53,6 +58,10 @@ DRIVABLE_STEP = ANY_STEP.index(DRIVABLE)     # column of the drivable-area failu
 ANALYTIC_TOLERANCE = 0.2  # [m] a corner this close to a lane polygon counts as inside (closes the slivers between
                           # rebuilt neighbouring lane polygons, see analytic_metrics.drivable_area_compliance)
 MARGIN_CLIP = 2.0         # [m] overshoot target clipped here
+COLLISION, TTC = METRICS.index("no_at_fault_collision"), METRICS.index("ttc")
+# Per-step labels, in the column order of the timestep arch's per-step logits (ANY_STEP failures, then speed limit)
+STEP_METRICS = ["collision", "drivable", "direction", "ttc", "speed"]
+FAILURE_STEP_METRICS = STEP_METRICS[:len(ANY_STEP)]
 
 
 def selection_metrics(true_scores: torch.Tensor, picks: torch.Tensor) -> Dict[str, float]:
@@ -169,6 +178,60 @@ def analytic_loss(aux: Dict[str, torch.Tensor], targets: Dict[str, torch.Tensor]
     return loss
 
 
+def step_targets(batch) -> Dict[str, torch.Tensor]:
+    """
+    Per-step targets of a batch from the step sidecar, columns in STEP_METRICS order:
+        collision  PDM's at-fault failure (0, 0.5 static object, 1 agent)
+        drivable   a corner off the drivable area
+        direction  the current oncoming stretch has reached DIRECTION_COMPLIANCE_THRESHOLD (PDM: below it scores 1)
+        ttc        PDM's TTC check fails
+        speed      compliance clip(1 - overspeed / MAX_OVERSPEED, 0, 1), which averages to the speed-limit label
+    Returns: target [B, K, T, 5], mask [B, K, T, 5] (1 where a target counts: matched replay; speed skips step 0, the
+    current state, which the label does not score)
+    """
+    target = torch.stack([
+        batch["coll_fail"],
+        batch["offroad"].float(),
+        (batch["oncoming_run"] >= DIRECTION_COMPLIANCE_THRESHOLD).float(),
+        batch["ttc_fail"].float(),
+        (1.0 - batch["overspeed"] / MAX_OVERSPEED).clamp(0.0, 1.0),
+    ], dim=-1)
+    mask = batch["match"].float()[:, None, None, None].expand_as(target).clone()
+    mask[:, :, 0, STEP_METRICS.index("speed")] = 0.0
+    return {"target": target, "mask": mask}
+
+
+def step_loss(aux: Dict[str, torch.Tensor], targets: Dict[str, torch.Tensor], metrics, pos_weight) -> torch.Tensor:
+    """
+    Sum over the chosen STEP_METRICS of the masked mean BCE of its per-step logit (aux["step_logits"] [B, K, T, 5]).
+    pos_weight: one weight per failure metric (FAILURE_STEP_METRICS), on the failing steps; speed has none.
+    """
+    logits = aux["step_logits"]
+    weights = logits.new_tensor(list(pos_weight) + [1.0])
+    bce = F.binary_cross_entropy_with_logits(logits, targets["target"], pos_weight=weights, reduction="none")
+    loss = logits.sum() * 0.0
+    for name in metrics:
+        c = STEP_METRICS.index(name)
+        m = targets["mask"][..., c]
+        loss = loss + (bce[..., c] * m).sum() / m.sum().clamp_min(1.0)
+    return loss
+
+
+def auroc_ap(scores: torch.Tensor, labels: torch.Tensor):
+    """Area under the ROC curve and average precision of scores [N] for bool labels [N]; NaN without both classes."""
+    labels = labels.bool()
+    n_pos, n_neg = int(labels.sum()), int((~labels).sum())
+    if n_pos == 0 or n_neg == 0:
+        return float("nan"), float("nan")
+    order = scores.double().argsort()
+    ranks = torch.empty_like(order, dtype=torch.float64)
+    ranks[order] = torch.arange(1, len(scores) + 1, dtype=torch.float64)
+    auroc = (ranks[labels].sum().item() - n_pos * (n_pos + 1) / 2) / (n_pos * n_neg)
+    hits = labels[order.flip(0)].double()
+    precision = hits.cumsum(0) / torch.arange(1, len(hits) + 1, dtype=torch.float64)
+    return auroc, (precision * hits).sum().item() / n_pos
+
+
 def to_device(batch, device):
     if isinstance(batch, dict):
         return {k: to_device(v, device) for k, v in batch.items()}
@@ -187,11 +250,19 @@ def pairwise_accuracy(predicted: torch.Tensor, labels: torch.Tensor) -> float:
 
 @torch.no_grad()
 def evaluate(model: Verifier, loader: DataLoader, labels: str, device: str, analytic: bool = False,
-             corner_weight: float = 0.0, margin_weight: float = 0.0, progress_mode: str = "pdm") -> Dict[str, float]:
+             corner_weight: float = 0.0, margin_weight: float = 0.0, progress_mode: str = "pdm",
+             step: bool = False, step_metrics=(), step_pos_weight=(1.0,) * len(ANY_STEP)) -> Dict[str, float]:
     """Regret and top-1 against the training target of --progress-mode (pdm: the labels; ep_cv: the CLS-style score).
-    "pdm" picks by PDM+SL's own labels with its own progress definition, scored against that target."""
+    "pdm" picks by PDM+SL's own labels with its own progress definition, scored against that target.
+    Also pair accuracy of the collision and TTC predictions within samples whose candidates' labels differ ("mixed"),
+    and with step: the per-step loss and per-step AUROC / AP of each failure metric (matched replays only)."""
     model.eval()
     true, predicted, pdm, drivable_pred, drivable_label = [], [], [], [], []
+    pair_pred = {COLLISION: [], TTC: []}
+    pair_label = {COLLISION: [], TTC: []}
+    step_scores = {name: [] for name in FAILURE_STEP_METRICS}
+    step_labels = {name: [] for name in FAILURE_STEP_METRICS}
+    step_losses = []
     step_hits = step_n = cand_hits = cand_n = 0
     analytic_losses = []
     for batch in loader:
@@ -209,6 +280,16 @@ def evaluate(model: Verifier, loader: DataLoader, labels: str, device: str, anal
         if out.shape[-1] > 1:
             drivable_pred.append(torch.sigmoid(out[..., DRIVABLE]).cpu())
             drivable_label.append(target[..., DRIVABLE].cpu())
+            for c in pair_pred:
+                pair_pred[c].append(out[..., c].cpu())
+                pair_label[c].append(target[..., c].cpu())
+        if step:
+            targets = step_targets(batch)
+            step_losses.append(step_loss(aux, targets, step_metrics, step_pos_weight).item())
+            matched = batch["match"].bool()
+            for c, name in enumerate(FAILURE_STEP_METRICS):
+                step_scores[name].append(aux["step_logits"][matched][..., c].flatten().cpu())
+                step_labels[name].append((targets["target"][matched][..., c] > 0).flatten().cpu())
         if analytic:
             targets = analytic_targets(batch)
             v = targets["valid"]
@@ -223,6 +304,17 @@ def evaluate(model: Verifier, loader: DataLoader, labels: str, device: str, anal
     extra = {}
     if drivable_pred:
         extra["drivable/pair_acc"] = pairwise_accuracy(torch.cat(drivable_pred), torch.cat(drivable_label))
+        for c, name in ((COLLISION, "collision"), (TTC, "ttc")):
+            pred, label = torch.cat(pair_pred[c]), torch.cat(pair_label[c])
+            mixed = (label.max(dim=1).values - label.min(dim=1).values) > TIE_TOLERANCE
+            extra[f"{name}/n_mixed"] = int(mixed.sum())
+            extra[f"{name}/pair_acc_mixed"] = pairwise_accuracy(pred[mixed], label[mixed]) if mixed.any() \
+                else float("nan")
+    if step:
+        extra["step/loss"] = float(np.mean(step_losses))
+        for name in FAILURE_STEP_METRICS:
+            auroc, ap = auroc_ap(torch.cat(step_scores[name]), torch.cat(step_labels[name]))
+            extra[f"step/{name}/auroc"], extra[f"step/{name}/ap"] = auroc, ap
     if analytic:
         extra.update({"analytic/loss": float(np.mean(analytic_losses)), "analytic/step_acc": step_hits / step_n,
                       "analytic/candidate_acc": cand_hits / cand_n})
@@ -260,14 +352,23 @@ def run(args, config=None) -> Dict[str, float]:
         if args.train_frac < 1.0:
             # Learning curve: fewer training scenarios, same validation scenarios
             train_files = subsample_scenarios(train_files, args.train_frac, args.seed)
+    step = args.step_weight > 0
     if args.progress_mode == "ep_cv":
         assert args.sidecar, "--progress-mode ep_cv needs --sidecar (scripts/make_epcv_sidecar.py)"
         assert args.objective == "metrics", "--progress-mode ep_cv needs --objective metrics"
-        side = Path(args.sidecar).expanduser()
-        has = lambda f: (side / f.parent.name / f.name).exists()
+    if step:
+        assert args.sidecar, "--step-weight needs --sidecar with a scripts/make_step_sidecar.py dir"
+        assert args.arch == "timestep", "--step-weight needs --arch timestep"
+        assert not (args.analytic_weight > 0 or args.analytic_only) or "drivable" not in args.step_metrics, \
+            "the analytic loss and --step-metrics drivable both train the drivable-area step logit; pick one"
+        assert len(args.step_pos_weight) == len(FAILURE_STEP_METRICS), \
+            f"--step-pos-weight needs {len(FAILURE_STEP_METRICS)} values ({', '.join(FAILURE_STEP_METRICS)})"
+    sidecars = [Path(s).expanduser() for s in args.sidecar] if (args.progress_mode == "ep_cv" or step) else []
+    if sidecars:
+        has = lambda f: all((side / f.parent.name / f.name).exists() for side in sidecars)
         n_train, n_val = len(train_files), len(val_files)
         train_files, val_files = [f for f in train_files if has(f)], [f for f in val_files if has(f)]
-        print(f"[train] ep_cv: sidecar found for {len(train_files)} / {n_train} train, {len(val_files)} / {n_val} val")
+        print(f"[train] sidecars found for {len(train_files)} / {n_train} train, {len(val_files)} / {n_val} val")
     print(f"[train] {len(train_files)} train / {len(val_files)} val samples, "
           f"{len({f.parent for f in train_files})} / {len({f.parent for f in val_files})} scenarios")
 
@@ -282,7 +383,7 @@ def run(args, config=None) -> Dict[str, float]:
                    use_scene=not args.no_scene, num_outputs=1 if args.objective == "classify" else len(METRICS),
                    arch=args.arch, geom_head=(analytic and (args.corner_weight > 0 or args.margin_weight > 0))
                    or bool(init and init["hparams"].get("geom_head")),
-                   step_lane=args.step_lane)
+                   step_lane=args.step_lane, agg_tau=args.agg_tau, speed_skip_current=args.speed_skip_current)
     if config is None:
         model = Verifier.from_dp_checkpoint(args.dp_args, args.dp_ckpt, device=args.device, **hparams)
     else:
@@ -295,9 +396,8 @@ def run(args, config=None) -> Dict[str, float]:
 
     loader_kwargs = dict(batch_size=args.batch_size, num_workers=args.num_workers,
                          pin_memory=args.device.startswith("cuda"))
-    sidecar = args.sidecar if args.progress_mode == "ep_cv" else None
-    train_loader = DataLoader(LabelDataset(train_files, sidecar), shuffle=True, drop_last=False, **loader_kwargs)
-    val_loader = DataLoader(LabelDataset(val_files, sidecar), shuffle=False, **loader_kwargs)
+    train_loader = DataLoader(LabelDataset(train_files, sidecars), shuffle=True, drop_last=False, **loader_kwargs)
+    val_loader = DataLoader(LabelDataset(val_files, sidecars), shuffle=False, **loader_kwargs)
 
     params = [p for p in model.parameters() if p.requires_grad]
     print(f"[train] trainable parameters: {sum(p.numel() for p in params) / 1e6:.2f} M")
@@ -325,6 +425,9 @@ def run(args, config=None) -> Dict[str, float]:
             if args.analytic_weight > 0 and not args.analytic_only:
                 loss = loss + args.analytic_weight * analytic_loss(aux, analytic_targets(batch), args.corner_weight,
                                                                    args.margin_weight)
+            if step and not args.analytic_only:
+                loss = loss + args.step_weight * step_loss(aux, step_targets(batch), args.step_metrics,
+                                                           args.step_pos_weight)
             optimizer.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(params, 1.0)
@@ -334,7 +437,8 @@ def run(args, config=None) -> Dict[str, float]:
 
         metrics = {"epoch": epoch, "loss": float(np.mean(losses)), "seconds": time.time() - start,
                    **evaluate(model, val_loader, args.labels, args.device, analytic, args.corner_weight,
-                              args.margin_weight, args.progress_mode)}
+                              args.margin_weight, args.progress_mode, step, args.step_metrics,
+                              args.step_pos_weight)}
         log.write(json.dumps(metrics) + "\n")
         log.flush()
         print(f"[epoch {epoch:3d}] loss {metrics['loss']:.4f} | regret verifier {metrics['all/verifier/regret']:.4f} "
@@ -342,6 +446,10 @@ def run(args, config=None) -> Dict[str, float]:
               f"random {metrics['all/random/regret']:.4f} | top1 verifier {metrics['all/verifier/top1']:.3f} "
               f"pdm {metrics['all/pdm/top1']:.3f} first {metrics['all/first/top1']:.3f}"
               + (f" | drivable pair acc {metrics['drivable/pair_acc']:.3f}" if "drivable/pair_acc" in metrics else "")
+              + (f" | mixed pair acc collision {metrics['collision/pair_acc_mixed']:.3f}"
+                 f" ttc {metrics['ttc/pair_acc_mixed']:.3f}" if "collision/pair_acc_mixed" in metrics else "")
+              + (f" | step loss {metrics['step/loss']:.4f} auroc " + " ".join(
+                  f"{n} {metrics[f'step/{n}/auroc']:.3f}" for n in FAILURE_STEP_METRICS) if step else "")
               + (f" | analytic loss {metrics['analytic/loss']:.4f} step acc {metrics['analytic/step_acc']:.4f}"
                  f" cand acc {metrics['analytic/candidate_acc']:.4f}" if analytic else ""))
 
@@ -399,7 +507,21 @@ def parse_args(argv=None):
                     help="progress term of the target and the score: pdm = PDM's (normalized by the best candidate); "
                          "ep_cv = CLS-style against the ego's constant-velocity progress, on computed route progress "
                          "(needs --sidecar; set --progress-weight 0, the learned progress head is not used)")
-    ap.add_argument("--sidecar", default=None, help="dir from scripts/make_epcv_sidecar.py (--progress-mode ep_cv)")
+    ap.add_argument("--sidecar", nargs="+", default=None,
+                    help="sidecar dirs in the labels' layout: scripts/make_epcv_sidecar.py (--progress-mode ep_cv) "
+                         "and/or scripts/make_step_sidecar.py (--step-weight); samples missing from any are dropped")
+    ap.add_argument("--step-weight", type=float, default=0.0,
+                    help="timestep arch: weight of the per-step PDM-label loss (needs a step sidecar; 0 = off)")
+    ap.add_argument("--step-metrics", nargs="+", choices=STEP_METRICS, default=STEP_METRICS,
+                    help="per-step labels the step loss uses")
+    ap.add_argument("--step-pos-weight", nargs="+", type=float, default=[1.0] * len(FAILURE_STEP_METRICS),
+                    help="BCE pos_weight on failing steps, one per " + ", ".join(FAILURE_STEP_METRICS)
+                         + " (scripts/per_step_stats.py suggests values)")
+    ap.add_argument("--agg-tau", type=float, default=1.0,
+                    help="timestep arch: temperature of the smooth max over steps (1 = logsumexp, as S1 / S1-EP); "
+                         "about 0.2 with --step-weight")
+    ap.add_argument("--speed-skip-current", action="store_true",
+                    help="timestep arch: the speed-limit metric averages steps 1..40 only, as its label does")
     ap.add_argument("--val-frac", type=float, default=0.1)
     ap.add_argument("--split-seed", type=int, default=None,
                     help="seed of the train/val split (default: --seed); fix it to compare runs on one val set")

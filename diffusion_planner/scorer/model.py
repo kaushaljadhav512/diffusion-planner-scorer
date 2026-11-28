@@ -68,7 +68,7 @@ class Verifier(nn.Module):
 
     def __init__(self, config, depth: int = 2, num_heads: int = 6, dropout: float = 0.1, use_scene: bool = True,
                  num_outputs: int = len(METRICS), arch: str = "plan", geom_head: bool = False,
-                 step_lane: str = "none"):
+                 step_lane: str = "none", agg_tau: float = 1.0, speed_skip_current: bool = False):
         """
         Args:
             config: DP config (diffusion_planner.utils.config.Config or the training args)
@@ -84,6 +84,12 @@ class Verifier(nn.Module):
                        train.py --step-lane). "none" (w6), "scalars" (exact geometry: signed corner distances, route,
                        lane under ego), "segments" (scalars plus an attention pool over the nearest lane segments,
                        with the state's token as the query)
+            agg_tau: timestep arch: temperature of the smooth max over steps of the any-step failure logits,
+                     tau * logsumexp_t(l_t / tau). 1 = plain logsumexp (S1, S1-EP); smaller tau sits closer to the
+                     max and cuts the tau * log(41) offset, which matters once each step is trained on its own label
+                     (train.py --step-weight)
+            speed_skip_current: timestep arch: the speed-limit metric averages steps 1..40 only, as the label does
+                                (False: all 41 states, as S1 and S1-EP were trained)
         """
         super().__init__()
         dim = config.hidden_dim
@@ -92,11 +98,15 @@ class Verifier(nn.Module):
         assert arch == "plan" or num_outputs == len(METRICS), "the timestep arch predicts the metrics (no classifier)"
         assert step_lane in STEP_LANE_MODES, f"step_lane must be one of {STEP_LANE_MODES}"
         assert step_lane == "none" or arch == "timestep", "step_lane features need the timestep arch"
+        assert agg_tau > 0, "agg_tau must be positive"
         self.hparams = {"depth": depth, "num_heads": num_heads, "dropout": dropout, "use_scene": use_scene,
-                        "num_outputs": num_outputs, "arch": arch, "geom_head": geom_head, "step_lane": step_lane}
+                        "num_outputs": num_outputs, "arch": arch, "geom_head": geom_head, "step_lane": step_lane,
+                        "agg_tau": agg_tau, "speed_skip_current": speed_skip_current}
         self.use_scene = use_scene
         self.arch = arch
         self.step_lane = step_lane
+        self.agg_tau = agg_tau
+        self.speed_skip_current = speed_skip_current
 
         # Frozen DP modules (weights from the DP checkpoint, see from_dp_checkpoint)
         self.encoder = Diffusion_Planner_Encoder(config)
@@ -231,8 +241,10 @@ class Verifier(nn.Module):
         step = self.step_head(x)                                           # [B * K, H + 1, len(ANY_STEP) + 1]
         # Any-step metrics: the candidate fails with logit logsumexp_t(l_t), a smooth max over its states (one
         # failing state suffices; the softmax-weighted gradient reaches every step). Pass logit = its negation
-        any_step = -torch.logsumexp(step[..., :len(ANY_STEP)], dim=1)     # [B * K, len(ANY_STEP)]
-        speed = torch.logit(torch.sigmoid(step[..., -1]).mean(dim=1), eps=PROB_EPS)
+        tau = self.agg_tau
+        any_step = -tau * torch.logsumexp(step[..., :len(ANY_STEP)] / tau, dim=1)   # [B * K, len(ANY_STEP)]
+        first = 1 if self.speed_skip_current else 0
+        speed = torch.logit(torch.sigmoid(step[:, first:, -1]).mean(dim=1), eps=PROB_EPS)
         pooled, _ = self.comfort_pool(self.comfort_query.expand(len(x), -1, -1), x, x)
         comfort = self.comfort_head(pooled[:, 0])[:, 0]
         raw = F.softplus(self.progress_head(x[:, -1])[:, 0]) * PROGRESS_SCALE
