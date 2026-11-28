@@ -22,11 +22,12 @@ grep -E "^\[train\]|^\[epoch" runs/ps_smoke.log | tail -4
 declare -A RUNS=(
   [ps_tau]="--step-weight 0"
   [ps_main]="--step-weight 1"
+  [ps_main_tau1]="--step-weight 1 --agg-tau 1"   # added after ps_tau lost to S1-EP: the step loss alone, tau as S1-EP
   [ps_w03]="--step-weight 0.3"
   [ps_w3]="--step-weight 3"
   [ps_safety]="--step-weight 1 --step-metrics collision ttc"
 )
-for name in ps_tau ps_main ps_w03 ps_w3 ps_safety; do
+for name in ps_tau ps_main ps_main_tau1 ps_w03 ps_w3 ps_safety; do
   step "train $name: ${RUNS[$name]}"
   # shellcheck disable=SC2086
   python -m diffusion_planner.scorer.train "${TRAIN[@]}" ${RUNS[$name]} --out runs/$name/seed0 \
