@@ -151,9 +151,10 @@ python -m diffusion_planner.scorer.train --data ~/nuplan/labels/train-labels-2k 
 - **Closed loop:** `SELECTOR=verifier` (or `verifier_ep_cv` for S1-EP) in `scripts/run_sim.sh`, with
   `VERIFIER_CKPT` set explicitly (the default is the old `w3_oracle` checkpoint) and `VERIFIER_TAG` naming the run.
   Batch scripts: `scripts/batches/run_cl.sh`, `run_s1_ep_cv.sh`.
-- **Runtime** (RTX 5080, w5-era model): 3.4 ms per step with its own DP encoder pass, 1.1 ms reusing the sampler's
-  encoding, flat in K; PDM selection 35.7 ms at K = 16. `VerifierSelector` does not pass the sampler's encoding yet.
-  **S1 is not benchmarked:** its lane values take about 0.19 s per batch of 64 (~3 ms per sample) on top.
+- **Runtime** (RTX 5080, no contention, K = 16): w6 3.7 ms per step, S1 and S1-EP 6.5 ms, of which 2.9 ms are the
+  per-step lane values and 2.2 ms the verifier's own DP encoder pass (`VerifierSelector` does not reuse the sampler's
+  encoding yet). The lane values grow with K (1.5 / 2.9 / 11.2 ms at K = 4 / 16 / 64). In closed loop S1-EP selects in
+  7.7 ms against PDM+SL's 30.6 ms; full table in [run_status.md](run_status.md), "Speed".
 
 ## Known limitations
 
