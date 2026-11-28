@@ -140,10 +140,11 @@ def test_step_targets_columns_and_mask():
 def test_step_loss_rewards_right_logits_and_masks():
     batch = _step_batch()
     targets = step_targets(batch)
-    right = torch.where(targets["target"] > 0.5, 8.0, -8.0)
-    wrong = -right
+    right = torch.logit(targets["target"].clamp(1e-4, 1 - 1e-4))
+    wrong = -torch.where(targets["target"] >= 0.5, 8.0, -8.0)
     loss = lambda logits: step_loss({"step_logits": logits}, targets, STEP_METRICS, [1.0] * 4)
-    assert loss(right) < 0.01 < loss(wrong)
+    # The floor is the soft speed target's own entropy (one step at 0.5): ln 2 over the 120 masked speed steps
+    assert loss(right) < np.log(2) / 120 + 0.01 < loss(wrong)
     # The unmatched sample never counts
     shuffled = right.clone()
     shuffled[1] = torch.randn_like(shuffled[1]) * 10
@@ -242,7 +243,8 @@ def test_dataset_merges_sidecars(tmp_path, config):
         np.savez(epcv / f.parent.name / f.name, ego_speed=np.float32(3.0), progress_route=np.zeros(4, np.float32))
     files = find_samples(tmp_path / "labels")
     item = LabelDataset(files, [epcv, tmp_path / "step"])[0]
-    assert item["ego_speed"].dtype == torch.float32 and item["ego_speed"].item() == 3.0
+    assert item["ego_speed"].dtype == torch.float32 and item["ego_speed"].shape == () and item["ego_speed"].item() == 3.0
+    assert item["match"].shape == ()
     assert item["coll_fail"].dtype == torch.float32 and item["coll_fail"].shape == (4, T)
     assert item["offroad"].dtype == torch.bool and item["match"].item() is True
     # A single dir still works, as before

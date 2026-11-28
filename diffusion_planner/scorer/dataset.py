@@ -103,6 +103,7 @@ class LabelDataset(Dataset):
             with np.load(side / path.parent.name / path.name) as z:
                 for k in z.files:
                     a = np.asarray(z[k])
-                    t = torch.from_numpy(np.ascontiguousarray(a))
+                    # ascontiguousarray would turn a 0-d array (ego_speed, match) into shape (1,)
+                    t = torch.from_numpy(np.ascontiguousarray(a) if a.ndim else a.copy())
                     item[k] = t.float() if np.issubdtype(a.dtype, np.floating) else t
         return item
