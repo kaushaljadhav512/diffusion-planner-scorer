@@ -11,16 +11,19 @@ CLS. It beats S1 (75.60) but is still below PDM+SL (78.52) and vanilla DP (77.43
 
 ## Documents
 
-| Document | Live (Claude Docs) | Snapshot in the repo |
-| --- | --- | --- |
-| Future directions: plan, ceilings, direction-3 results | https://claude.ai/artifact/TcCVpvvn887ZQqY534HVUt | `docs/future_directions.md` |
-| S1 closed-loop diagnosis: why S1 hits pedestrians | https://claude.ai/artifact/VGXMAcTbjSDsHi17aP6biy | `docs/s1_closed_loop_diagnosis.md` |
-| S1-EP verifier architecture: design, evidence, results | https://claude.ai/artifact/U25nFyoDXQ2XTB9Kfwwukr | `docs/s1_ep_architecture.md` |
-| Verifier architecture (Nov 20) | https://claude.ai/artifact/XBsF7EvZaJx1p23ADsqebW | `docs/verifier_architecture.md` |
-| Per-step verifier attention explainer | https://claude.ai/artifact/ToVJH8MDDVzhfuqMzUyfjH | `docs/per_step_verifier_attention.md` |
+The repo is the source of truth; the older Claude Docs versions are archived. Results tables live only on this page.
 
-Snapshots do not follow later edits to the live docs; re-export to refresh them. Other reports: `docs/headroom_report.md`
-(best-of-K headroom, weeks 1-2), `docs/step_lane_report.md` (S1 vs S2), `results/expert_progress_oracle.md` (`oracle_ep`).
+| Document | What it covers |
+| --- | --- |
+| [future_directions.md](future_directions.md) | the plan, the findings it rests on, backlog of untested ideas |
+| [verifier_architecture.md](verifier_architecture.md) | the model (w5 → w6 → S1 → S1-EP), how PDM computes each label, training, inference |
+| [s1_ep_architecture.md](s1_ep_architecture.md) | S1-EP's target, results and how to reproduce them |
+| [s1_closed_loop_diagnosis.md](s1_closed_loop_diagnosis.md) | why S1 hits pedestrians |
+| [headroom_report.md](headroom_report.md) | weeks 1–2: best-of-K headroom, noise, `pdm_sl`, runtime |
+| [label_report.md](label_report.md) | the training labels, their statistics, how to regenerate them and the sidecars |
+| [getting_started.md](getting_started.md) | setting up a new GPU machine |
+
+Also: `results/expert_progress_oracle.md` (`oracle_ep`), `scripts/diag/README.md` (diagnostic scripts).
 
 ## Results: Test14-hard-100 (100 scenarios), K = 16, 3 seeds
 
@@ -79,8 +82,10 @@ means are within seed noise.
 
 ## Next steps
 
-1. Collision ranking, on top of S1-EP: per-step agent features (gap to the nearest vehicle and pedestrian under a
-   constant-velocity forecast, from the full observation) and a within-scene pairwise collision loss.
+1. Collision ranking, on top of S1-EP. **In progress on branch `per-step-labels`:** per-step PDM collision and TTC
+   labels (`PerStepPDMScorer`, `scripts/make_step_sidecar.py`) and a per-step loss (`train.py --step-weight`), with
+   collision / TTC pair accuracy on mixed samples logged. Then per-step agent features (gap to the nearest vehicle and
+   pedestrian under a constant-velocity forecast, from the full observation) and a within-scene pairwise collision loss.
 2. Agent input: pick agents by distance to the candidate paths, or lift the 10-pedestrian cap for the verifier.
 3. A minimum E for a stopped ego (route progress: S1-EP 89.6% vs PDM+SL 93.3%).
 4. S1-EP on the full Test14-hard and with reactive agents; benchmark selection time per step against PDM+SL (44 ms).
@@ -117,6 +122,7 @@ Worktrees on older branches, where code differs from `main` (run them with `PYTH
 | Selectors: `first`, `random`, `pdm`, `pdm_sl`, `pdm_sl_ep`, `pdm_sl_ep_<median\|first\|cv\|ca>`, `oracle*`, `verifier`, `verifier_ep_cv` | `diffusion_planner/scorer/selectors.py`, `SELECTOR=` in `scripts/run_sim.sh` |
 | Challenges `nr`, `r`, `ol` (open loop); `VERIFIER_TAG`, `VERIFIER_RAW=predicted\|computed` | `scripts/run_sim.sh` |
 | Verifier training, `--progress-mode pdm\|ep_cv`, `--sidecar` | `diffusion_planner/scorer/train.py` |
+| Run a verifier in closed loop | `SELECTOR=verifier\|verifier_ep_cv VERIFIER_CKPT=<best.pt> VERIFIER_TAG=<name> bash scripts/run_sim.sh dp_k test14-hard-100 nr` (set `VERIFIER_CKPT`: the default is the old `w3_oracle`) |
 | Computed route progress, CLS-style progress score | `diffusion_planner/scorer/route_progress.py` |
 | S1-EP sidecar builder | `scripts/make_epcv_sidecar.py` |
 | Batch scripts used for these runs | `scripts/batches/` |
