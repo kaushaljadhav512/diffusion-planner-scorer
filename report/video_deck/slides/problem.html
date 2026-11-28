@@ -1,0 +1,20 @@
+<section id="problem">
+<p class="eyebrow">THE PROBLEM</p>
+<h2>A diffusion planner samples many plans, but the car can drive only one</h2>
+<div class="cards">
+<div class="card in" style="--i:0">
+<h3>What we solve</h3>
+<p>Diffusion Planner can sample K = 16 driving plans per step almost for free. Which one should the car execute? Its own first sample is no better than a random pick.</p>
+</div>
+<div class="card in" style="--i:1">
+<h3>Why it matters</h3>
+<p>Top nuPlan planners still pick or refine plans with hand-written rules (PDM). The rules simulate every candidate, so their cost grows with K and their forecasts are simple.</p>
+</div>
+<div class="card warm in" style="--i:2">
+<h3>What is open</h3>
+<p>Learned verifiers make best-of-N sampling work for language models (Cobbe et al. 2021). Can a small learned verifier replace the rule-based selector for a diffusion planner, in closed loop?</p>
+</div>
+</div>
+<div class="foot"><p>Learning to Pick the Plan</p><p class="pg"></p></div>
+<aside>[0:08–0:45] Diffusion Planner is a state-of-the-art learned driving planner on nuPlan. Because it is generative, it can sample many candidate plans per step at almost no extra cost, but the car can only drive one. If we just take the first sample, it is no better than a random one. The strongest results today choose among candidates with hand-written rules: PDM simulates every candidate with simple constant-velocity forecasts of other cars, so it gets slower as K grows. In language models, best-of-N sampling with a learned verifier works well. Our question: can a small learned verifier replace the rule-based selector for a diffusion planner, and does it hold up in closed-loop simulation?</aside>
+</section>
