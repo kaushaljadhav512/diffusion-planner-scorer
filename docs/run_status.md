@@ -59,6 +59,22 @@ without contention (see "Speed" below); — = not timed cleanly.
   0.0352, w7 classifier 0.0364, S1 0.0324 ± 0.0010, S2 0.0327. S1-EP 0.0196 ± 0.0009 against its own (different)
   target, so not comparable.
 
+## In progress: per-step labels, E3 offline screen (2026-11-28 19:20)
+
+Seed 0, S1-EP's settings plus per-step options (plan and run list: [future_directions.md](future_directions.md),
+direction 1). Validation on the same 5,970 samples; pair accuracy on mixed samples (240 collision, 417 TTC). Each row
+is the lowest-regret epoch. Gate: beat S1-EP on collision pair accuracy with regret ≤ 0.0197.
+
+| Run | Best epoch | Regret | Collision pair acc | TTC pair acc | Drivable pair acc |
+| --- | --- | --- | --- | --- | --- |
+| S1-EP seed 0 (reference, `runs/s1ep_seed0_baseline_eval.json`) | | 0.0197 | **0.752** | **0.794** | 0.683 |
+| `ps_tau` (τ = 0.2, no step loss) | 24 | 0.0206 | 0.690 | 0.777 | 0.684 |
+| `ps_main` (τ = 0.2, step weight 1), epoch 24 of 30, still training | 19 | **0.0183** | 0.711 | 0.787 | **0.708** |
+
+Queued after `ps_main`: `ps_main_tau1`, `ps_w03`, `ps_w3`, `ps_safety`, about 2.1 h each. Runs and logs on aegis in
+`~/IDL_project/dps-per-step/runs/`. Per-step AUROC for `ps_main`: collision 0.90, drivable 0.98, direction 0.99, TTC
+0.88 (S1-EP's step logits without per-step training: 0.84, 0.94, 0.90, 0.81).
+
 ## Speed (2026-11-28, clean)
 
 Single-worker closed-loop simulations on aegis (RTX 5080) with nothing else on the GPU or CPU, the same 10 scenarios
@@ -111,15 +127,19 @@ runs were uncontended.
 
 ## Next steps
 
-1. Collision ranking, on top of S1-EP. **In progress on branch `per-step-labels`:** per-step PDM collision and TTC
-   labels (`PerStepPDMScorer`, `scripts/make_step_sidecar.py`) and a per-step loss (`train.py --step-weight`), with
-   collision / TTC pair accuracy on mixed samples logged. Then per-step agent features (gap to the nearest vehicle and
-   pedestrian under a constant-velocity forecast, from the full observation) and a within-scene pairwise collision loss.
-2. Agent input: pick agents by distance to the candidate paths, or lift the 10-pedestrian cap for the verifier.
+Details and gates in [future_directions.md](future_directions.md).
+
+1. **Per-step PDM labels (running, branch `per-step-labels`):** E0–E2 done (sidecar matches `metrics_cv` on all
+   59,760 samples); E3 offline screen running (table above); then E4–E6 (closed loop, 3 seeds, pairwise collision
+   loss and margin heads).
+2. Per-step agent features (gaps, TTC probe, closing speed, pedestrian time gap per step), after the E-series; plus a
+   larger agent pool without the 10-pedestrian cap at the next label regeneration.
 3. A minimum E for a stopped ego (route progress: S1-EP 89.6% vs PDM+SL 93.3%).
-4. S1-EP on the full Test14-hard and with reactive agents. Speed is measured (4.0× faster selection than PDM+SL at
+4. K ablation: CLS of `first`, `pdm_sl` and S1-EP at K = 4 to 64, offline subsampling first. All CLS so far is at
+   K = 16.
+5. S1-EP on the full Test14-hard and with reactive agents. Speed is measured (4.0× faster selection than PDM+SL at
    K = 16); remaining: pass the sampler's encoding to the selector and speed up the lane features.
-5. Unchecked: the left-turn route errors (`0cd6cff135c25fa9`) and the intersection collision (`40e1f34c92255a0e`).
+6. Unchecked: the left-turn route errors (`0cd6cff135c25fa9`) and the intersection collision (`40e1f34c92255a0e`).
 
 ## Where things live (aegis)
 

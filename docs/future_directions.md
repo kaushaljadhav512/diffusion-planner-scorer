@@ -3,39 +3,170 @@
 The experiment plan and the findings it rests on. Results tables live in [run_status.md](run_status.md); the model is
 in [verifier_architecture.md](verifier_architecture.md).
 
-Starting point (2026-11-28): S1-EP is the best learned scorer at 76.84 CLS, 1.68 below PDM+SL (78.52). Its gap is
-collisions and TTC (collision-free 87.8% vs 89.5%, TTC 77.3% vs 78.7%) and route progress (89.6% vs 93.3%). Every
-direction is judged by closed-loop CLS on Test14-hard-100 (non-reactive, 3 seeds), with collision pair accuracy on
-mixed samples as the offline guide.
+Updated 2026-11-28. Starting point: S1-EP is the best learned scorer at 76.84 CLS, 1.68 below PDM+SL (78.52). Its gap
+is collisions and TTC (collision-free 87.8% vs 89.5%, TTC 77.3% vs 78.7%) and route progress (89.6% vs 93.3%). Every
+direction is judged by closed-loop CLS on Test14-hard-100 (non-reactive, 3 seeds). Offline, the guide is collision and
+TTC pair accuracy on mixed validation samples (S1-EP seed 0: 0.752 on 240 collision samples, 0.794 on 417 TTC
+samples).
 
 ## Plan
 
-**1. A stronger collision signal (in progress, branch `per-step-labels`).** Collision and TTC are supervised with one
-bit per candidate, so the model must work out which step caused a failure and learns scene-level risk instead.
+| # | Direction | Status | Needs new labels |
+| --- | --- | --- | --- |
+| 1 | Per-step PDM labels (E0–E6) | **running**: E3 offline screen on aegis | no (sidecar built) |
+| 2 | Per-step agent features | designed, not started; after E-series | first version no; full version yes |
+| 3 | Minimum E for a stopped ego | not started; independent of 1 and 2 | no |
+| 4 | K ablation (number of candidates) | not started; first part needs no training | no |
+| 5 | Scale-out of the winner | after 1–2 | no |
 
-- Per-step labels: `PerStepPDMScorer` records PDM's per-step collision and TTC events; `scripts/make_step_sidecar.py`
-  replays the label run's simulation logs into a sidecar and checks each sample's steps reduce to its `metrics_cv`.
-  `train.py --step-weight / --step-metrics / --step-pos-weight` adds a per-step loss on the step logits; validation
+Each training run is about 2.3 h on aegis per seed, followed by closed-loop runs. Ask before every GPU run on aegis.
+
+## 1. Per-step PDM labels (running)
+
+Collision and TTC are supervised with one bit per candidate, so the model must work out which step caused a failure
+and learns scene-level risk instead. PDM's scorer already computes each failure per step before reducing it to one
+number, so the labels can be recovered exactly.
+
+- **Labels:** a `[K, 41]` array per metric (collision, drivable area, driving direction at 2 m / 6 m, TTC, overspeed)
+  on PDM's LQR-tracked states with constant-velocity forecasts, the same source as `metrics_cv`.
+  `PerStepPDMScorer` (`pdm_scoring.py`) records them; `scripts/make_step_sidecar.py` replays the label run's
+  simulation logs into `~/nuplan/labels/train-labels-2k-step` and checks each sample reduces to its `metrics_cv`.
+- **Training:** per-step BCE on `step_head`'s logits (`train.py --step-weight / --step-metrics / --step-pos-weight`)
+  beside the candidate BCE and ranking loss, and a temperature on the smooth max over steps (`--agg-tau`). Validation
   logs per-step AUROC / AP and collision / TTC pair accuracy on mixed samples.
-- Within-scene pairwise loss on collision: push every collision-free candidate's score above every colliding one's in
-  the same scene. Needs no new labels; targets the 0.25 pair accuracy measured in `e94b99e48b355de6`.
+- **Code:** branch `per-step-labels`, worktree `~/IDL_project/dps-per-step` on aegis; batch script
+  `scripts/batches/run_per_step_e3.sh`.
 
-**2. Per-step agent features.** At each of the 41 steps, forecast agents at constant velocity and add exact values to
-that step's token, as S1's lane values do for lanes: the gap from ego's box to the nearest vehicle and to the nearest
-pedestrian or cyclist, plus a time-to-collision estimate; optionally the nearest n = 8 agents (relative pose,
-velocity, size, type) through a small MLP and max-pool. Built from DP's 32 agents first; the full fix needs a larger
-agent pool saved at label time (for example 64 agents, no pedestrian cap), since the 10-pedestrian cap hid the
-pedestrian in `159942fd13675580`.
+| Step | What | Status (2026-11-28 19:20) | Passes if |
+| --- | --- | --- | --- |
+| E0 | Replay a few scenarios | done | reduction matches `metrics_cv` |
+| E1 | Full sidecar, 59,760 samples | done: 59,760 of 59,760 match | mismatches < 0.5% |
+| E2 | Stats: positive rates, `pos_weight`, agents missing from DP's input | done (`runs/e2_step_stats.json`) | sets `pos_weight` |
+| E3 | Offline screen, seed 0, 6 runs | **running** (tmux `e3step`, `e3tau1`); results in [run_status.md](run_status.md) | beats S1-EP seed 0 on collision pair accuracy, regret ≤ 0.0197 |
+| E4 | Closed loop, seed 0, best E3 run | waiting on E3 | CLS above S1-EP seed 0 (78.11), or collision-free up at equal CLS |
+| E5 | Winner, seeds 1–2, closed loop for all 3 | waiting | 3-seed mean above 76.84 by more than ~1.5 |
+| E6 | Phase 2 on the winner: pairwise collision loss, then margin heads | waiting | same gates against E5 |
 
-**3. Route progress for a stopped ego.** With E = ego speed × 4 s, a stopped ego has E = 0, every candidate ties on
-progress and nothing rewards moving off. Try a minimum E (for example the lower of the candidates' median progress and
-speed limit × 4 s).
+E3 runs, all on S1-EP's settings (`--progress-mode ep_cv --progress-weight 0 --step-lane scalars`) with
+`--speed-skip-current` and `--step-pos-weight 9.8 5.3 10.8 6.2` (√(neg / pos) per failure metric, from E2):
 
-**4. Scale-out of the winner.** Full Test14-hard (272 scenarios) and reactive agents. Speed is measured: S1-EP selects
-in 7.7 ms per step against PDM+SL's 30.6 ms at K = 16 ([run_status.md](run_status.md), "Speed"); passing the sampler's
-encoding (−2.2 ms) and faster lane features (11 ms of 15.5 at K = 64) would widen that.
+| Run | `--agg-tau` | `--step-weight` | `--step-metrics` | Tests | State |
+| --- | --- | --- | --- | --- | --- |
+| `ps_tau` | 0.2 | 0 | — | the aggregation change alone | done; lost to S1-EP |
+| `ps_main` | 0.2 | 1 | all five | the main hypothesis | training, epoch 24 of 30 |
+| `ps_main_tau1` | 1 | 1 | all five | the step loss alone (added after `ps_tau` lost) | queued, starts when `ps_main` ends |
+| `ps_w03` | 0.2 | 0.3 | all five | lighter step weight | queued |
+| `ps_w3` | 0.2 | 3 | all five | heavier step weight | queued |
+| `ps_safety` | 0.2 | 1 | collision, TTC | whether the gain is collisions alone | queued |
 
-Each training run is 3 seeds of about 2.3 h on aegis, followed by 3 closed-loop runs.
+The queue ends with `runs/PS_E3_DONE`, about 10 h after `ps_main` finishes. Early read: `ps_main` improves regret and
+drivable pair accuracy over S1-EP but its collision pair accuracy at the best-regret epoch (about 0.71) is below
+S1-EP's 0.752, so as of now it misses the E3 gate. The best epoch is picked by regret, and collision pair accuracy
+moves by ±0.03 between epochs, so judge E3 on the finished runs.
+
+**Phase 2 (E6), only if phase 1 helps:**
+
+- Pairwise collision loss per scene: in samples with mixed collision labels, at the first collision step, a logistic
+  loss pushes each colliding candidate's collision logit above every safe candidate's.
+- Margin heads: per-step gap to the nearest agent ahead and time to collision (from the TTC offset label), smooth L1.
+
+## 2. Per-step agent features (next, after the E-series)
+
+S1's 14 lane values per step lifted drivable pair accuracy from 0.57 to 0.66, but step tokens carry nothing exact
+about agents: a conflict is judged only through cross-attention to DP's pooled agent tokens. In
+`e94b99e48b355de6` the pedestrian is in the input and the conflict is within 4 s on 50 of 59 steps, yet S1 rates the
+colliding plan as safe as the others. The fix is the agent version of the lane values: exact per-step geometry
+computed without gradient and added to each step token.
+
+**Geometry.** At each of the 41 steps:
+
+- Ego's box: the plan's pose (x, y, cos, sin) with the real ego footprint (`HALF_LENGTH`, `HALF_WIDTH` in
+  `analytic_metrics.py`), as `lane_features.py` uses.
+- Each agent's box: the latest frame of `neighbor_agents_past` (pose, vx, vy, width, length, type) moved forward at
+  constant velocity, the same forecast PDM uses for `metrics_cv`. Static objects stay in place.
+- Everything in ego's frame at that step, like the lane values.
+
+**Tier 1: per-step summary values (build first, about 15 values per step).**
+
+| Feature | Why |
+| --- | --- |
+| Signed box-to-box gap to the nearest vehicle, nearest pedestrian or cyclist, and nearest static object (negative = overlap) | PDM's per-step collision test, split by class: S1's extra losses are pedestrians |
+| Overlap flag per class | the per-step collision label under constant velocity |
+| TTC probe: gap from ego's box pushed 0.3, 0.6 and 0.9 s ahead along its heading at the step's speed | PDM's TTC rule; TTC is 32% of w6's regret |
+| Closing speed to the nearest agent (relative velocity along the line between the boxes, > 0 approaching) | separates "close and converging" from "close and moving apart" |
+| Nearest agent's bearing (ahead or behind) and relative heading (cos, sin) | PDM's at-fault rules depend on them: a rear-end hit by another car is not ego's fault |
+| Nearest agent stopped (speed below a threshold) | hitting a stopped track is always at fault |
+| Pedestrian time gap: time ego reaches the pedestrian's crossing point minus the time the pedestrian does | targets `waiting_for_pedestrian_to_cross`; flags a conflict even when constant-velocity boxes just miss |
+
+- Encoding: clip gaps to about [−2, 20] m, feed them raw-clipped or as 1 / (1 + gap); a class with no agent gets a
+  sentinel value plus a mask bit.
+- Implementation: `step_agent_features()` beside `step_lane_features()`, a flag such as `--step-agents scalars`, and
+  the values concatenated to the 9 kinematic features (plus 14 lane values) before `step_proj`.
+
+**Tier 2: the nearest-n agent set (only if tier 1 plateaus).** Per step, the nearest n = 8 agents with relative
+position, relative velocity, relative heading, size, type, gap and closing speed, through a small MLP and max-pool.
+S2 showed that a heavier per-step encoder (36 lane segments) can cost more without beating plain values.
+
+**Cheap extra: geometric attention bias.** The step-to-agent gaps are already computed for tier 1, so add −α · gap
+(α learned per head) to the cross-attention logits from each step to each agent token, so a step attends to the
+agents near it at that time.
+
+**Before training.**
+
+1. Agreement check (CPU, no training): run the tier-1 overlap and TTC probes as an analytic selector on the existing
+   labels and measure agreement with `metrics_cv` per candidate and, with the E1 sidecar, per step. This mirrors the
+   analytic drivable check (98.8% agreement). Low agreement points to LQR tracking or the fault rules, not to the
+   features.
+2. Agent pool. DP's input holds 32 agents with pedestrians and cyclists capped at the nearest 10. E2 measured how
+   often the colliding agent is missing from it: vehicles 0.4% (159 of 38,082 colliding candidates), pedestrians
+   15% (447 of 3,015), generic objects 35% (624 of 1,792). A first version on DP's 32 agents tests the idea; the full
+   fix saves a larger pool at label time (for example 64 agents, no pedestrian cap), which needs a label
+   regeneration (about 2.5 h GPU plus the sidecars).
+3. Cost. 16 × 41 × 32 box distances is small on the GPU, but the lane values already take 11.2 ms of 15.5 at
+   K = 64. Batch the agent values from the start and time them with `scripts/bench_selectors.py`.
+
+**Gates.** Same as the E-series: seed-0 offline screen against the E5 winner (or S1-EP) on collision and TTC pair
+accuracy, then closed loop seed 0, then 3 seeds. Also rerun the probe on the two pedestrian scenes
+(`scripts/diag/probe_selector.py`) to see whether the colliding plans now score lower.
+
+## 3. Minimum E for a stopped ego
+
+With E = ego speed × 4 s, a stopped ego has E = 0, every candidate ties on progress and nothing rewards moving off
+(route progress: S1-EP 89.6% vs PDM+SL 93.3%). Try a floor such as the lower of the candidates' median progress and
+speed limit × 4 s. Test it rule-based first (`pdm_sl_ep_cv` with the floor, one closed-loop batch, no training), then
+retrain S1-EP if it helps. Independent of directions 1 and 2, so it can run beside them.
+
+## 4. K ablation: number of candidates
+
+Every CLS so far is at K = 16. Only runtime has been measured at other K (S1-EP selects in 6.6 / 7.7 / 16.8 ms at
+K = 4 / 16 / 64 against PDM+SL's 16.8 / 30.6 / 88.3), so the speed argument rests on a K at which accuracy is untested.
+The ablation answers three questions:
+
+- Does CLS keep growing with K? More samples give more chances of a good plan, but PDM+SL's own gain may saturate.
+- Does a learned scorer degrade with K faster than PDM+SL? With more candidates, an imperfect scorer has more chances
+  to rank a bad plan first (a winner's-curse effect), so its gap to PDM+SL may widen with K.
+- Which is better at equal selection time? For example S1-EP at K = 64 (16.8 ms) against PDM+SL at K = 4 (16.8 ms) or
+  K = 16 (30.6 ms).
+
+**Steps, cheapest first.**
+
+1. Offline, no GPU sims: on the validation labels, subsample k of the 16 candidates (k = 2, 4, 8, 16, many random
+   subsets per sample) and report regret and top-1 of S1-EP, PDM+SL and random against k. Minutes; shows how pick
+   quality scales up to 16.
+2. Closed loop, no retraining: `first`, `pdm_sl` and S1-EP at K ∈ {4, 8, 32, 64}, noise 1.5, NR, Test14-hard-100,
+   3 seeds (`K=<k> bash scripts/run_sim.sh ...`; K = 16 exists). S1-EP needs no retraining: candidates are scored
+   independently (folded into the batch) and its progress target uses E, not the best of the K. That is 36 runs.
+3. Training K, only if step 2 shows a K effect: train with k < 16 candidates per sample by subsampling the existing
+   labels, to see whether the ranking loss depends on the training K. K > 16 needs new labels.
+
+Notes: sampling cost is nearly flat in K (25.5 → 30.2 ms from K = 4 to 64); noise stays at 1.5, since spread per
+candidate does not depend on K; report CLS against selection ms per step as one curve per selector.
+
+## 5. Scale-out of the winner
+
+Full Test14-hard (272 scenarios) and reactive agents. Speed is measured: S1-EP selects in 7.7 ms per step against
+PDM+SL's 30.6 ms at K = 16 ([run_status.md](run_status.md), "Speed"). Passing the sampler's encoding to the selector
+(−2.2 ms) and batching the lane features (11 ms of 15.5 at K = 64) would widen that.
 
 ## What we know
 
@@ -53,6 +184,10 @@ high; too low only creates ties that safety decides.
 **Raw progress can be computed.** Projecting the 40th planned pose onto a centerline chained from DP's route lanes
 (`route_progress.py`) matches PDM's LQR-tracked raw progress to 0.77 m mean error (within-scene rank correlation
 0.965). S1-EP uses it; S1's learned raw progress is not a hidden safety signal.
+
+**Per-step labels are exact and rare.** The replay reproduces `metrics_cv` on all 59,760 samples. Positive rates per
+step: collision 1.0%, drivable area 3.5%, driving direction 0.8%, TTC 2.5%, speed limit 5.7% (per candidate: 4.7%,
+9.5%, 2.2%, 9.8%, 8.6%). Failures cluster late in the 4 s window.
 
 **Which metrics matter for selection** (w6, one metric replaced by its cv label, 3 seeds):
 
@@ -73,8 +208,10 @@ drivable labels. An analytic check on DP's 70 input lanes agrees with the label 
 disagreement on mixed samples). S1's per-step signed corner distances (drivable pair accuracy 0.57 → 0.66) are the
 cheap version of that check.
 
-**Dropped input slots are not the collision problem in general:** dropped agents and objects explain 0.37% of
-samples' collision or TTC failures. The pedestrian cap mattered in one of the two decisive scenes.
+**Missing agents matter for pedestrians and objects, not vehicles.** Dropped input slots explain 0.37% of samples'
+collision or TTC failures overall, but 15% of pedestrian-collision candidates and 35% of generic-object-collision
+candidates hit an agent outside DP's input (E2). The pedestrian cap mattered in one of the two decisive scenes
+(`159942fd13675580`).
 
 ## Backlog (untested ideas)
 
@@ -82,13 +219,12 @@ Lower priority than the plan; listed so they are not lost.
 
 | Idea | Targets | Note |
 | --- | --- | --- |
+| Strictly relative per-step features with self-attention only, no cross-attention to DP's scene (X1: S1-EP `--no-scene`; X2: + relative agent features; X3: both) | speed, what the scene tokens add | after the E-series; X2 overlaps with direction 2 |
 | Readout fixes: step-head bias init near −8; driving direction as a soft longest-stretch distance (2 m / 6 m); comfort as any-step with yaw rate and jerk features; progress-when-stopped as `(safe > 0)` | calibration, direction, comfort | small code change, one 3-seed run |
 | Classifier loss (w7) as an auxiliary term | top-1 | w7 had the best top-1 (0.848) |
 | Ranking temperature 0.01 / 0.05 | near-ties | one seed |
-| Dense per-step drivable labels, analytic pretraining (`analytic-pretrain` pilots A1, A2) | drivable area | check the pilot results first |
-| Local lane attention: per-step attention to the k ≈ 8 nearest lanes with keys from relative geometry, then global attention to agents | drivable area, direction, speed limit | S1's lane values may already capture most of it |
+| Local lane attention: per-step attention to the k ≈ 8 nearest lanes with keys from relative geometry | drivable area, direction, speed limit | S1's lane values may already capture most of it |
 | Cross-candidate layer after the per-step layers | within-scene contrast | the pairwise loss attacks the same problem more cheaply |
-| Geometric attention bias (learned function of step-to-token distance) | collision, drivable area | |
 | Ablations: no self-attention, no ego token, 3 heads of 64 | model size | |
 | Real ego dynamics or LQR-tracked states as step features | TTC, comfort | needs re-extraction or PDM's tracker per candidate |
 | Car-park polygons | drivable area | low value per the car-park check |
@@ -96,6 +232,7 @@ Lower priority than the plan; listed so they are not lost.
 
 ## Open questions
 
-- Should the best epoch be picked on a split other than the one reported on?
+- Should the best epoch be picked on a split other than the one reported on? E3 makes this sharper: the best-regret
+  epoch is not the best collision-pair-accuracy epoch.
 - Is offline regret worth reporting at all, given it has misled twice, or only collision pair accuracy?
-- How much shared aegis GPU time is available for the 3-seed runs?
+- How much shared aegis GPU time is available for the 3-seed runs and the K ablation's 36 simulations?
