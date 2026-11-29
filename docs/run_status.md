@@ -59,21 +59,42 @@ without contention (see "Speed" below); — = not timed cleanly.
   0.0352, w7 classifier 0.0364, S1 0.0324 ± 0.0010, S2 0.0327. S1-EP 0.0196 ± 0.0009 against its own (different)
   target, so not comparable.
 
-## In progress: per-step labels, E3 offline screen (2026-11-28 19:20)
+## In progress: per-step labels (2026-11-29)
 
-Seed 0, S1-EP's settings plus per-step options (plan and run list: [future_directions.md](future_directions.md),
-direction 1). Validation on the same 5,970 samples; pair accuracy on mixed samples (240 collision, 417 TTC). Each row
-is the lowest-regret epoch. Gate: beat S1-EP on collision pair accuracy with regret ≤ 0.0197.
+Plan and gates: [future_directions.md](future_directions.md), direction 1. All runs on S1-EP's settings plus
+`--agg-tau 0.2 --speed-skip-current --step-pos-weight 9.8 5.3 10.8 6.2`; runs and logs on aegis in
+`~/IDL_project/dps-per-step/runs/`.
 
-| Run | Best epoch | Regret | Collision pair acc | TTC pair acc | Drivable pair acc |
-| --- | --- | --- | --- | --- | --- |
-| S1-EP seed 0 (reference, `runs/s1ep_seed0_baseline_eval.json`) | | 0.0197 | **0.752** | **0.794** | 0.683 |
-| `ps_tau` (τ = 0.2, no step loss) | 24 | 0.0206 | 0.690 | 0.777 | 0.684 |
-| `ps_main` (τ = 0.2, step weight 1), epoch 24 of 30, still training | 19 | **0.0183** | 0.711 | 0.787 | **0.708** |
+**E4, closed loop, seed 0** (Test14-hard-100, non-reactive, K = 16, noise 1.5; checkpoint = lowest-regret epoch):
 
-Queued after `ps_main`: `ps_main_tau1`, `ps_w03`, `ps_w3`, `ps_safety`, about 2.1 h each. Runs and logs on aegis in
-`~/IDL_project/dps-per-step/runs/`. Per-step AUROC for `ps_main`: collision 0.90, drivable 0.98, direction 0.99, TTC
-0.88 (S1-EP's step logits without per-step training: 0.84, 0.94, 0.90, 0.81).
+| Selector | CLS | Collision-free | TTC | Drivable | Route progress | Comfort |
+| --- | --- | --- | --- | --- | --- | --- |
+| **`ps_safety`** (step loss on collision and TTC only) | **79.64** | **90.0** | **81.0** | 96.0 | 90.7 | 95.0 |
+| `pdm_sl` | 78.96 | 89.0 | 79.0 | 95.0 | 93.9 | 93.0 |
+| S1-EP | 78.11 | 88.5 | 78.0 | 96.0 | 89.0 | 94.0 |
+| `ps_main` (step loss on all five metrics) | 75.61 | 86.5 | 77.0 | 95.0 | 89.1 | 95.0 |
+| `ps_w03` (all five, weight 0.3) | 75.47 | 87.0 | 78.0 | 95.0 | 89.1 | 94.0 |
+
+`ps_safety` is the first learned scorer above `pdm_sl` on a seed, by fewer collisions and TTC failures; one seed
+moves by about 1.5 CLS, so it is not a result yet. **E5 running** (tmux `e5safety`, started 11:27): `ps_safety`
+seeds 1 and 2, then closed loop for both, about 5 h. `ps_w03` had the best regret and the second-best collision pair
+accuracy offline and lost 2.6 CLS to S1-EP: the third time offline numbers misranked closed loop.
+
+**E3, offline screen, seed 0** (5,970 validation samples; pair accuracy on 240 mixed collision and 417 mixed TTC
+samples; lowest-regret epoch):
+
+| Run | `--step-weight` / metrics | Best epoch | Regret | Collision pair acc | TTC pair acc | Drivable pair acc |
+| --- | --- | --- | --- | --- | --- | --- |
+| S1-EP seed 0 (reference) | — | | 0.0197 | 0.752 | 0.794 | 0.683 |
+| `ps_safety` | 1 / collision, TTC | 20 | 0.0192 | **0.804** | 0.792 | 0.630 |
+| `ps_w03` | 0.3 / all five | 15 | **0.0182** | 0.767 | 0.767 | 0.679 |
+| `ps_main_tau1` | 1 / all five, τ = 1 | 17 | 0.0192 | 0.724 | 0.722 | 0.693 |
+| `ps_main` | 1 / all five | 23 | 0.0183 | 0.706 | 0.774 | 0.711 |
+| `ps_w3` | 3 / all five | 15 | 0.0200 | 0.688 | 0.756 | **0.721** |
+| `ps_tau` | 0 (aggregation change only) | 24 | 0.0206 | 0.690 | 0.777 | 0.684 |
+
+A per-step loss on all five metrics helps drivable ranking and hurts collision ranking; on collision and TTC alone it
+does the reverse.
 
 ## Speed (2026-11-28, clean)
 
@@ -130,8 +151,8 @@ runs were uncontended.
 Details and gates in [future_directions.md](future_directions.md).
 
 1. **Per-step PDM labels (running, branch `per-step-labels`):** E0–E2 done (sidecar matches `metrics_cv` on all
-   59,760 samples); E3 offline screen running (table above); then E4–E6 (closed loop, 3 seeds, pairwise collision
-   loss and margin heads).
+   59,760 samples); E3 and E4 done: `ps_safety` 79.64 CLS on seed 0 (tables above). E5 (its seeds 1 and 2) running;
+   then E6 (pairwise collision loss and margin heads) on the winner.
 2. Per-step agent features (gaps, TTC probe, closing speed, pedestrian time gap per step), after the E-series; plus a
    larger agent pool without the 10-pedestrian cap at the next label regeneration.
 3. A minimum E for a stopped ego (route progress: S1-EP 89.6% vs PDM+SL 93.3%).

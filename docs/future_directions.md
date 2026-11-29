@@ -13,7 +13,7 @@ samples).
 
 | # | Direction | Status | Needs new labels |
 | --- | --- | --- | --- |
-| 1 | Per-step PDM labels (E0–E6) | **running**: E3 offline screen on aegis | no (sidecar built) |
+| 1 | Per-step PDM labels (E0–E6) | **running**: E5 (`ps_safety` seeds 1–2) on aegis | no (sidecar built) |
 | 2 | Per-step agent features | designed, not started; after E-series | first version no; full version yes |
 | 3 | Minimum E for a stopped ego | not started; independent of 1 and 2 | no |
 | 4 | K ablation (number of candidates) | not started; first part needs no training | no |
@@ -42,9 +42,9 @@ number, so the labels can be recovered exactly.
 | E0 | Replay a few scenarios | done | reduction matches `metrics_cv` |
 | E1 | Full sidecar, 59,760 samples | done: 59,760 of 59,760 match | mismatches < 0.5% |
 | E2 | Stats: positive rates, `pos_weight`, agents missing from DP's input | done (`runs/e2_step_stats.json`) | sets `pos_weight` |
-| E3 | Offline screen, seed 0, 6 runs | **running** (tmux `e3step`, `e3tau1`); results in [run_status.md](run_status.md) | beats S1-EP seed 0 on collision pair accuracy, regret ≤ 0.0197 |
-| E4 | Closed loop, seed 0, best E3 run | waiting on E3 | CLS above S1-EP seed 0 (78.11), or collision-free up at equal CLS |
-| E5 | Winner, seeds 1–2, closed loop for all 3 | waiting | 3-seed mean above 76.84 by more than ~1.5 |
+| E3 | Offline screen, seed 0, 6 runs | done; results in [run_status.md](run_status.md) | beats S1-EP seed 0 on collision pair accuracy, regret ≤ 0.0197 |
+| E4 | Closed loop, seed 0, top 3 E3 runs | done: `ps_safety` 79.64 passes; `ps_main` 75.61 and `ps_w03` 75.47 fail | CLS above S1-EP seed 0 (78.11), or collision-free up at equal CLS |
+| E5 | Winner, seeds 1–2, closed loop for all 3 | **running** (`ps_safety`, tmux `e5safety`, `scripts/batches/run_per_step_e5.sh`) | 3-seed mean above 76.84 by more than ~1.5 |
 | E6 | Phase 2 on the winner: pairwise collision loss, then margin heads | waiting | same gates against E5 |
 
 E3 runs, all on S1-EP's settings (`--progress-mode ep_cv --progress-weight 0 --step-lane scalars`) with
@@ -53,16 +53,15 @@ E3 runs, all on S1-EP's settings (`--progress-mode ep_cv --progress-weight 0 --s
 | Run | `--agg-tau` | `--step-weight` | `--step-metrics` | Tests | State |
 | --- | --- | --- | --- | --- | --- |
 | `ps_tau` | 0.2 | 0 | — | the aggregation change alone | done; lost to S1-EP |
-| `ps_main` | 0.2 | 1 | all five | the main hypothesis | training, epoch 24 of 30 |
-| `ps_main_tau1` | 1 | 1 | all five | the step loss alone (added after `ps_tau` lost) | queued, starts when `ps_main` ends |
-| `ps_w03` | 0.2 | 0.3 | all five | lighter step weight | queued |
-| `ps_w3` | 0.2 | 3 | all five | heavier step weight | queued |
-| `ps_safety` | 0.2 | 1 | collision, TTC | whether the gain is collisions alone | queued |
+| `ps_main` | 0.2 | 1 | all five | the main hypothesis | done; closed loop 75.61 |
+| `ps_main_tau1` | 1 | 1 | all five | the step loss alone (added after `ps_tau` lost) | done |
+| `ps_w03` | 0.2 | 0.3 | all five | lighter step weight | done; closed loop 75.47 |
+| `ps_w3` | 0.2 | 3 | all five | heavier step weight | done; regret too high |
+| `ps_safety` | 0.2 | 1 | collision, TTC | whether the gain is collisions alone | done; closed loop **79.64** |
 
-The queue ends with `runs/PS_E3_DONE`, about 10 h after `ps_main` finishes. Early read: `ps_main` improves regret and
-drivable pair accuracy over S1-EP but its collision pair accuracy at the best-regret epoch (about 0.71) is below
-S1-EP's 0.752, so as of now it misses the E3 gate. The best epoch is picked by regret, and collision pair accuracy
-moves by ±0.03 between epochs, so judge E3 on the finished runs.
+E3 and E4 results are in [run_status.md](run_status.md). Offline, `ps_safety` had the best collision pair accuracy
+(0.804) but the worst drivable pair accuracy (0.630); in closed loop it scored 79.64 on seed 0, above S1-EP (78.11) and
+`pdm_sl` (78.96). `ps_w03`, best on regret, lost 2.6 CLS to S1-EP.
 
 **Phase 2 (E6), only if phase 1 helps:**
 
