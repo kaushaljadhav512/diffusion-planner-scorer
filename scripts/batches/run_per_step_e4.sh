@@ -38,8 +38,8 @@ EOF
 echo "    picked: ${PICKED:-none}"
 [ -n "$PICKED" ] || { echo "no run passed the regret guard"; touch runs/PS_E4_DONE; exit 0; }
 
-gpu_free() {   # no compute process on the GPU
-  [ -z "$(nvidia-smi --query-compute-apps=pid --format=csv,noheader 2>/dev/null | tr -d ' ')" ]
+gpu_free() {   # no python compute process on the GPU (the desktop's gnome-remote-desktop-daemon is always listed)
+  ! nvidia-smi --query-compute-apps=process_name --format=csv,noheader 2>/dev/null | grep -qi python
 }
 
 for name in $PICKED; do
