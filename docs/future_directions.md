@@ -168,6 +168,39 @@ Full Test14-hard (272 scenarios) and reactive agents. Speed is measured: S1-EP s
 PDM+SL's 30.6 ms at K = 16 ([run_status.md](run_status.md), "Speed"). Passing the sampler's encoding to the selector
 (−2.2 ms) and batching the lane features (11 ms of 15.5 at K = 64) would widen that.
 
+## Speed experiments
+
+S1-EP selects in 7.7 ms per step at K = 16, against PDM+SL's 30.6 ms ([run_status.md](run_status.md), "Speed").
+Most of that is around the network, not in it:
+
+| Piece (K = 16) | w5 | w6 | S1 | S1-EP |
+| --- | --- | --- | --- | --- |
+| DP scene encoder, run a second time inside the verifier | 2.2 | 2.2 | 2.2 | 2.2 |
+| Verifier network (route encoder, decoder, heads) | 1.1 | 1.5 | 1.4 | 1.4 |
+| Per-step lane features | — | — | 2.9 | 2.9 |
+| Route progress (NumPy, CPU) | — | — | — | 0.7 |
+| Selection in closed loop (single worker) | — | 4.2 | 6.9 | 7.7 |
+
+ms per step (`results/runtime_selectors_micro.csv`, `results/runtime_selectors_sim.csv`; w5 only as an untrained
+benchmark). The lane features grow with K (1.5 / 2.9 / 11.2 ms at K = 4 / 16 / 64); the network and encoder barely do.
+The lane features cost 2.7 ms for no closed-loop gain so far (w6 75.52, S1 75.60; drivable compliance 94.0% vs
+94.3%), while S1-EP's +1.24 CLS came from the progress target, which costs 0.8 ms.
+
+Experiments, in order of payoff. 1–4 leave the picks unchanged (except the raster option), so they need only a re-timing
+(`scripts/batches/run_timing.sh`, `scripts/bench_selectors.py`), not new closed-loop runs.
+
+| # | Experiment | Expected saving at K = 16 | Changes picks? | Decided by |
+| --- | --- | --- | --- | --- |
+| 1 | Reuse the sampler's encoding: `sampling.py` already computes it and `Verifier.forward` takes `encoding=`; pass it through `SelectionContext` to `VerifierSelector` (check both encoders hold the same weights) | −2.2 ms | no | same picks on a probe run; select ms |
+| 2 | Cheaper lane features: `step_lane_features` tests every point against all 70 lanes (≈2,600 corners × 70 lanes × 40 edges at K = 16, memory-bound). (a) prune to lanes near the plans' bounding box; (b) `torch.compile` to fuse the elementwise ops; (c) a per-scene signed-distance raster sampled at the corners (about ±0.1 m, needs retraining) | 2.9 → about 0.5–1 ms; 11 → about 2 ms at K = 64 | (a), (b) no; (c) yes | identical features on cached scenes for (a), (b); select ms at K = 16 and 64 |
+| 3 | Route progress on the GPU: a batched torch `route_progress` instead of the NumPy loop and its GPU→CPU copy | −0.5 to 0.7 ms | no | equal progress values; select ms |
+| 4 | CUDA graphs or `torch.compile(mode="reduce-overhead")` for the network: at B = 1 its time is mostly kernel launches | 1.5 → under 0.5 ms (likely) | no | select ms |
+| 5 | w6-EP: w6 trained with `--progress-mode ep_cv` (S1-EP's target) and no lane features | about 2 ms total after 1, 3, 4 | yes | closed-loop CLS against S1-EP (76.84), 3 seeds; about 7 h on aegis, no new labels |
+
+With 1–4, S1-EP would select in about 3 ms per step (estimate, unmeasured), about 10× faster than PDM+SL. Experiment 5
+says whether the lane features are worth keeping at all; if w6-EP matches S1-EP, drop them, which also removes the
+part of the cost that grows with K.
+
 ## What we know
 
 **Progress definition is the headroom above PDM+SL.** Scoring progress against the human's logged progress (E),
