@@ -11,7 +11,7 @@ CLS. It beats S1 (75.60) but is still below PDM+SL (78.52) and vanilla DP (77.43
 
 ## Documents
 
-The repo is the source of truth; the older Claude Docs versions are archived. Results tables live only on this page.
+The docs in this folder are the source of truth. Results tables live only on this page.
 
 | Document | What it covers |
 | --- | --- |
@@ -125,7 +125,7 @@ runs were uncontended.
 
 All remote work runs on aegis (`ssh aegis`, account shared with Shubham). Ask before using its GPU; check
 `nvidia-smi` and `ps -u shubham` first. Its git identity is Shubham's: commit with
-`git -c user.name="Kaushal Jadhav" -c user.email=...`. No Claude attribution in commits or PRs.
+`git -c user.name="Kaushal Jadhav" -c user.email=...`.
 
 | What | Path on aegis |
 | --- | --- |
