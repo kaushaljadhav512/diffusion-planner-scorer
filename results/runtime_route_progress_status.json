@@ -1,0 +1,30 @@
+{
+  "completed": true,
+  "failure": null,
+  "arguments": {
+    "ckpts": [
+      "S1EP0=results/verifier/s1_ep_cv_seed0/best.pt",
+      "S1EP1=results/verifier/s1_ep_cv_seed1/best.pt",
+      "S1EP2=results/verifier/s1_ep_cv_seed2/best.pt"
+    ],
+    "K": [
+      16,
+      64
+    ],
+    "num_scenes": 50,
+    "warmup": 10,
+    "seed": 0,
+    "cache_dir": "/home/teamj/neha/nuplan/cache/test_diversity",
+    "args_file": "/home/teamj/neha/diffusion-planner-scorer/checkpoints/args.json",
+    "dp_ckpt": "/home/teamj/neha/diffusion-planner-scorer/checkpoints/model.pth",
+    "device": "cuda",
+    "out": "results/runtime_route_progress.csv"
+  },
+  "hardware": "NVIDIA GeForce RTX 4090",
+  "torch_version": "2.0.0+cu118",
+  "encoding_reuse": true,
+  "prune_lanes": true,
+  "compile_lanes": false,
+  "completed_groups": 6,
+  "measured_comparisons": 300
+}

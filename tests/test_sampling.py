@@ -130,6 +130,28 @@ def test_shape_and_diversity(setup):
     assert "neighbor_current_mask" not in inputs
 
 
+def test_return_encoding_preserves_candidates_and_rng(setup):
+    config, model = setup
+    inputs = _scene_inputs(config)
+    torch.manual_seed(13)
+    expected = sample_candidates(model, inputs, K=3)
+    expected_rng = torch.get_rng_state()
+
+    calls = []
+    hook = model.encoder.register_forward_hook(lambda module, args, out: calls.append(out["encoding"]))
+    try:
+        torch.manual_seed(13)
+        candidates, encoding = sample_candidates(model, inputs, K=3, return_encoding=True)
+    finally:
+        hook.remove()
+    assert torch.equal(candidates, expected)
+    assert torch.equal(torch.get_rng_state(), expected_rng)
+    assert len(calls) == 1 and encoding is calls[0]
+    assert encoding.shape[0] == inputs["ego_current_state"].shape[0]  # B, not B * K
+    with torch.no_grad():
+        assert torch.equal(encoding, model.encoder(inputs)["encoding"])
+
+
 def test_batch_layout(setup):
     """With zero noise every candidate of a scene is the deterministic plan for that scene."""
     config, model = setup

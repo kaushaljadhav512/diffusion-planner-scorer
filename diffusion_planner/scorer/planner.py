@@ -81,6 +81,7 @@ class MultiSampleDiffusionPlanner(DiffusionPlanner):
         """
         super().initialize(initialization)
         self._selector.initialize(initialization)
+        self._selector.configure_sampler_encoder(self._planner.encoder)
         # Seed per scenario so a scenario's samples do not depend on what the worker ran before it
         if self._seed is not None:
             torch.manual_seed(self._seed)
@@ -94,12 +95,14 @@ class MultiSampleDiffusionPlanner(DiffusionPlanner):
         inputs = self.observation_normalizer(inputs)
 
         start = time.perf_counter()
-        candidates = sample_candidates(self._planner, inputs, self._K, self._noise_scale, self._steps) # [1, K, P, T, 4]
+        candidates, encoding = sample_candidates(
+            self._planner, inputs, self._K, self._noise_scale, self._steps, return_encoding=True)
         self._sampling_runtimes.append(_elapsed(start, candidates))
 
         start = time.perf_counter()
         context = SelectionContext(
-            inputs=inputs, planner_input=current_input, scenario=self._scenario, noise_scale=self._noise_scale
+            inputs=inputs, planner_input=current_input, scenario=self._scenario, noise_scale=self._noise_scale,
+            encoding=encoding,
         )
         indices = self._selector.select(candidates, context)
         self._selection_runtimes.append(_elapsed(start, indices))

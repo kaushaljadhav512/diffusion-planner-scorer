@@ -117,6 +117,8 @@ class Verifier(nn.Module):
         self.agg_tau = agg_tau
         self.speed_skip_current = speed_skip_current
         self.step_heads = step_heads
+        self.prune_lanes = False  # runtime experiment; no architecture or checkpoint-format change
+        self.timestep_runner = None  # optional experiment 4 inference runner; no checkpoint changes
 
         # Frozen DP modules (weights from the DP checkpoint, see from_dp_checkpoint)
         self.encoder = Diffusion_Planner_Encoder(config)
@@ -128,6 +130,10 @@ class Verifier(nn.Module):
         # DP's normalization of ego future states (x, y, cos, sin)
         self.register_buffer("plan_mean", torch.as_tensor(config.state_normalizer.mean, dtype=torch.float32)[0, 0])
         self.register_buffer("plan_std", torch.as_tensor(config.state_normalizer.std, dtype=torch.float32)[0, 0])
+        # Device-resident constants avoid host-to-device tensor construction during CUDA graph capture.
+        # Nonpersistent buffers preserve the checkpoint format and hold exactly the original constants.
+        self.register_buffer("_current_pose", torch.tensor([0.0, 0.0, 1.0, 0.0]), persistent=False)
+        self.register_buffer("_any_step_indices", torch.tensor(ANY_STEP, dtype=torch.long), persistent=False)
 
         self.scene_proj = nn.Linear(dim, dim)
         self.ego_proj = Mlp(in_features=10, hidden_features=dim, out_features=dim, act_layer=nn.GELU)
@@ -214,7 +220,7 @@ class Verifier(nn.Module):
                       differences of the poses (the first state copies the second's velocity and acceleration)
         """
         plans = candidates[:, :, :HORIZON]
-        current = plans.new_tensor([0.0, 0.0, 1.0, 0.0]).expand(*plans.shape[:2], 1, 4)
+        current = self._current_pose.to(plans).expand(*plans.shape[:2], 1, 4)
         states = torch.cat([current, plans], dim=2)                        # [B, K, H + 1, 4]
         vel = torch.diff(states[..., :2], dim=2) / DT
         vel = torch.cat([vel[:, :, :1], vel], dim=2)
@@ -224,13 +230,17 @@ class Verifier(nn.Module):
         speed = vel.norm(dim=-1, keepdim=True)
         return torch.cat([pose, vel / 10.0, (acc / 5.0).clamp(-5.0, 5.0), speed / 10.0], dim=-1)
 
-    def step_tokens(self, inputs: Dict[str, torch.Tensor], candidates: torch.Tensor) -> torch.Tensor:
+    def step_tokens(self, inputs: Dict[str, torch.Tensor], candidates: torch.Tensor,
+                    lane_features: Optional[Dict[str, torch.Tensor]] = None) -> torch.Tensor:
         """[B, K, H + 1, D] decoder input of the timestep arch: kinematics plus time embedding (w6), plus the local lane
         features of step_lane."""
         x = self.step_proj(self.step_features(candidates))                 # [B, K, H + 1, D]
         if self.step_lane == "none":
             return x + self.time_emb
-        lane = step_lane_features(inputs, candidates, HORIZON, segments=self.step_lane == "segments")
+        lane = lane_features
+        if lane is None:
+            lane = step_lane_features(inputs, candidates, HORIZON, segments=self.step_lane == "segments",
+                                      prune=self.prune_lanes)
         tokens = x + self.time_emb + self.lane_scalar_proj(lane["scalars"])
         if self.step_lane == "segments":
             B, K, T, M = lane["segment_mask"].shape
@@ -257,9 +267,21 @@ class Verifier(nn.Module):
     def _timestep_forward(self, memory: torch.Tensor, mask: torch.Tensor, candidates: torch.Tensor,
                           inputs: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
         """The timestep arch (see the module docstring): logits [B, K, len(METRICS)], aux {"progress_raw": [B, K]}."""
-        B, K = candidates.shape[:2]
-        x = self.step_tokens(inputs, candidates).flatten(0, 1)             # [B * K, H + 1, D]
-        memory, mask = memory.repeat_interleave(K, dim=0), mask.repeat_interleave(K, dim=0)
+        if self.timestep_runner is not None:
+            if self.step_lane != "scalars" or self.timestep_runner.model is not self:
+                raise ValueError("Timestep runner must belong to this scalar-feature verifier")
+            lane = step_lane_features(inputs, candidates, HORIZON, prune=self.prune_lanes)
+            return self.timestep_runner(memory, mask, candidates, lane["scalars"])
+        return self._decode_steps(memory, mask, self.step_tokens(inputs, candidates))
+
+    def _decode_steps(self, memory: torch.Tensor, mask: torch.Tensor,
+                      tokens: torch.Tensor) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
+        """Decoder and heads shared by ordinary inference/training and experiment 4 graph replay."""
+        B, K = tokens.shape[:2]
+        x = tokens.flatten(0, 1)                                            # [B * K, H + 1, D]
+        # Supplying the known output size avoids a CUDA synchronization to infer it during graph capture.
+        memory = memory.repeat_interleave(K, dim=0, output_size=B * K)
+        mask = mask.repeat_interleave(K, dim=0, output_size=B * K)
         for layer in self.layers:
             x = layer(x, memory, memory_key_padding_mask=mask)
         x = self.norm(x)
@@ -276,7 +298,7 @@ class Verifier(nn.Module):
         raw = F.softplus(self.progress_head(x[:, -1])[:, 0]) * PROGRESS_SCALE
 
         logits = x.new_zeros(B * K, len(METRICS))
-        logits[:, ANY_STEP] = any_step
+        logits[:, self._any_step_indices] = any_step
         logits[:, SPEED_LIMIT] = speed
         logits[:, COMFORT] = comfort
         logits = logits.view(B, K, -1)

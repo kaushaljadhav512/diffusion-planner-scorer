@@ -19,11 +19,13 @@ class SelectionContext:
         planner_input:  nuPlan PlannerInput of the current step (PDM / oracle selectors)
         scenario:       the nuPlan scenario, i.e. the logged future (oracle selector only)
         noise_scale:    initial-noise std of each of the K candidates (recorded with the labels)
+        encoding:       sampler's scene encoding [B, N, D], for these same normalized inputs
     """
     inputs: Optional[Dict[str, torch.Tensor]] = None
     planner_input: Optional["PlannerInput"] = None
     scenario: Optional["AbstractScenario"] = None
     noise_scale: Optional[List[float]] = None
+    encoding: Optional[torch.Tensor] = None
 
 
 class AbstractSelector(ABC):
@@ -31,6 +33,10 @@ class AbstractSelector(ABC):
 
     def initialize(self, initialization: "PlannerInitialization") -> None:
         """Called once per scenario, from the planner's initialize (map, route, ...)."""
+        pass
+
+    def configure_sampler_encoder(self, encoder: torch.nn.Module) -> None:
+        """Called after loading the sampler; learned selectors check whether its encoding can be reused."""
         pass
 
     @abstractmethod
@@ -310,19 +316,50 @@ class VerifierSelector(AbstractSelector):
     score; ties go to the lowest index, as in PDMSelector. Loads the checkpoint once.
     """
 
-    def __init__(self, ckpt_path: str, args_file: str, device: str = "cuda"):
+    def __init__(self, ckpt_path: str, args_file: str, device: str = "cuda", reuse_encoding: bool = True,
+                 prune_lanes: bool = False):
         from diffusion_planner.scorer.model import Verifier
 
         if device.startswith("cuda") and not torch.cuda.is_available():
             device = "cpu"
         self._device = device
         self._model = Verifier.load(ckpt_path, args_file, device=device)
+        if prune_lanes and self._model.step_lane != "scalars":
+            raise ValueError("Lane pruning needs a verifier with step_lane=scalars")
+        self._model.prune_lanes = prune_lanes
+        self._reuse_encoding = reuse_encoding
+        self._encoding_verified = False
+
+    def configure_sampler_encoder(self, encoder: torch.nn.Module) -> None:
+        """Check weights and buffers once at initialization, outside the per-step timing."""
+        self._encoding_verified = False
+        if not self._reuse_encoding or not self._model.use_scene:
+            return
+        if encoder.training or self._model.encoder.training:
+            raise ValueError("Encoding reuse requires both encoders in eval mode")
+        sampler_state = encoder.state_dict()
+        verifier_state = self._model.encoder.state_dict()
+        if sampler_state.keys() != verifier_state.keys():
+            raise ValueError("Sampler and verifier encoder state keys differ; disable reuse_encoding")
+        for name, value in sampler_state.items():
+            other = verifier_state[name]
+            if value.dtype != other.dtype or not torch.equal(value.detach().cpu(), other.detach().cpu()):
+                raise ValueError(f"Sampler and verifier encoder differ at {name}; disable reuse_encoding")
+        self._encoding_verified = True
+
+    def _context_encoding(self, context: SelectionContext) -> Optional[torch.Tensor]:
+        if context.encoding is None or not self._reuse_encoding or not self._model.use_scene:
+            return None
+        if not self._encoding_verified:
+            raise ValueError("Call configure_sampler_encoder before reusing its encoding")
+        return context.encoding.to(self._device)
 
     @torch.no_grad()
     def select(self, candidates: torch.Tensor, context: SelectionContext) -> torch.Tensor:
         assert context.inputs is not None, "VerifierSelector needs the normalized model inputs"
         inputs = {k: v.to(self._device) for k, v in context.inputs.items()}
-        scores = self._model.score(inputs, candidates[:, :, 0].to(self._device).float())   # [B, K]
+        scores = self._model.score(inputs, candidates[:, :, 0].to(self._device).float(),
+                                   encoding=self._context_encoding(context))   # [B, K]
         best = scores.max(dim=1, keepdim=True).values
         return (scores >= best - 1e-6).float().argmax(dim=1).to(candidates.device)
 
@@ -339,8 +376,10 @@ class VerifierExpertProgressSelector(VerifierSelector):
                 --progress-mode ep_cv was trained on
     """
 
-    def __init__(self, ckpt_path: str, args_file: str, device: str = "cuda", raw_source: str = "predicted"):
-        super().__init__(ckpt_path=ckpt_path, args_file=args_file, device=device)
+    def __init__(self, ckpt_path: str, args_file: str, device: str = "cuda", raw_source: str = "predicted",
+                 reuse_encoding: bool = True, prune_lanes: bool = False):
+        super().__init__(ckpt_path=ckpt_path, args_file=args_file, device=device, reuse_encoding=reuse_encoding,
+                         prune_lanes=prune_lanes)
         assert raw_source in ("predicted", "computed"), f"raw_source must be predicted or computed, got {raw_source}"
         self._raw_source = raw_source
         self.last_estimate = None
@@ -356,7 +395,7 @@ class VerifierExpertProgressSelector(VerifierSelector):
             "VerifierExpertProgressSelector needs the model inputs and the PlannerInput"
         inputs = {k: v.to(self._device) for k, v in context.inputs.items()}
         plans = candidates[:, :, 0].to(self._device).float()
-        out, aux = self._model(inputs, plans, return_aux=True)
+        out, aux = self._model(inputs, plans, encoding=self._context_encoding(context), return_aux=True)
         probs = torch.sigmoid(out).clone()                                  # [B, K, 7]
         if self._raw_source == "predicted":
             raw = aux["progress_raw"]                                       # [B, K] metres

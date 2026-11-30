@@ -1,4 +1,4 @@
-from typing import Dict, Sequence, Union
+from typing import Dict, Sequence, Tuple, Union
 
 import torch
 
@@ -29,7 +29,9 @@ def sample_candidates(
         K: int,
         noise_scale: Union[float, Sequence[float]] = 0.5,
         steps: int = 10,
-    ) -> torch.Tensor:
+        *,
+        return_encoding: bool = False,
+    ) -> Union[torch.Tensor, Tuple[torch.Tensor, torch.Tensor]]:
     """
     Draw K trajectory candidates per scene with one encoder pass and one batched DPM-Solver run.
 
@@ -44,10 +46,12 @@ def sample_candidates(
         noise_scale: std of the initial noise x_T on the future states (upstream: 0.5); a sequence of K values
                      gives each candidate its own std (e.g. candidate 0 at 0.5 = vanilla DP, the rest at 1.5)
         steps: DPM-Solver steps (upstream: 10)
+        return_encoding: also return the scene encoding, before repetition across candidates
 
     Returns:
         candidates: unnormalized future states (x, y, cos, sin) of ego + predicted neighbors,
                     [B, K, 1 + predicted_neighbor_num, future_len, 4], i.e. [B, K, 11, 80, 4]
+        If return_encoding, returns (candidates, encoding), with encoding [B, N, D].
     """
     assert not model.training, "sample_candidates needs the model in eval mode"
     decoder = model.decoder.decoder
@@ -56,7 +60,7 @@ def sample_candidates(
 
     with torch.no_grad():
         # Encode the scene once
-        encoding = model.encoder(inputs)['encoding'] # [B, N, D]
+        scene_encoding = model.encoder(inputs)['encoding'] # [B, N, D]
 
         # Extract ego & neighbor current states
         ego_current = inputs['ego_current_state'][:, None, :4]
@@ -70,7 +74,7 @@ def sample_candidates(
 
         # Expand everything the decoder sees to B * K
         inputs = repeat_batch(inputs, K)
-        encoding = torch.repeat_interleave(encoding, K, dim=0)          # [B * K, N, D]
+        encoding = torch.repeat_interleave(scene_encoding, K, dim=0)   # [B * K, N, D]
         current_states = torch.repeat_interleave(current_states, K, dim=0) # [B * K, P, 4]
         route_lanes = inputs['route_lanes']
         neighbor_current_mask = inputs["neighbor_current_mask"]
@@ -120,4 +124,5 @@ def sample_candidates(
         )
     x0 = decoder._state_normalizer.inverse(x0.reshape(B * K, P, -1, 4))[:, :, 1:] # [B * K, P, V_future, 4]
 
-    return x0.reshape(B, K, P, T, 4)
+    candidates = x0.reshape(B, K, P, T, 4)
+    return (candidates, scene_encoding) if return_encoding else candidates

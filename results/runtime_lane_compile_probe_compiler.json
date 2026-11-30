@@ -1,0 +1,38 @@
+{
+  "torch_version": "2.0.0+cu118",
+  "hardware": "NVIDIA GeForce RTX 4090",
+  "arguments": {
+    "ckpts": [
+      "S1EP0=results/verifier/s1_ep_cv_seed0/best.pt"
+    ],
+    "K": [
+      16
+    ],
+    "num_scenes": 1,
+    "warmup": 1,
+    "cache_dir": "/home/teamj/neha/nuplan/cache/test_diversity",
+    "args_file": "/home/teamj/neha/diffusion-planner-scorer/checkpoints/args.json",
+    "dp_ckpt": "/home/teamj/neha/diffusion-planner-scorer/checkpoints/model.pth",
+    "seed": 0,
+    "out": "/tmp/dps_lane_compile_verify.csv"
+  },
+  "completed": false,
+  "completed_groups": 0,
+  "failure": {
+    "location": "S1EP0 K=16 iteration=0 scene=sg-one-north_1b3f926851c35f8f",
+    "message": "Tensor-likes are not close!\n\nMismatched elements: 2 / 112 (1.8%)\nGreatest absolute difference: 0.00011396408081054688 at index (0, 0, 3) (up to 1e-05 allowed)\nGreatest relative difference: 1.508275922608911e-05 at index (0, 0, 3) (up to 1e-05 allowed)",
+    "features_bitwise_equal": false,
+    "max_feature_error": 8.046627044677734e-07,
+    "picks_match": true,
+    "max_logit_error": 0.00011396408081054688,
+    "eager_repeat_max_error": 0.0
+  },
+  "graphs": [
+    {
+      "graph": 1,
+      "backend_compile_s": 4.28749196298304
+    }
+  ],
+  "preparation_total_ms": 5196.4784800074995,
+  "note": "Preparation includes a first compiled selection per iteration, even when already compiled. Backend time excludes Dynamo tracing and is not total cold-start time. Steady-state timings exclude preparation. Disk compiler caches may already be populated."
+}
