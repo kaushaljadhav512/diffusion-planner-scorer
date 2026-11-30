@@ -3,7 +3,7 @@ How well the analytic drivable-area check (diffusion_planner.scorer.analytic_met
 labels, and what it does to the verifier's selection when it replaces the verifier's drivable-area prediction.
 
     python scripts/eval_analytic_drivable.py --data $NUPLAN_HOME/labels/train-labels-2k \
-        --ckpt results/verifier/w3_oracle/best.pt --out results/verifier/w3_oracle/analytic_drivable
+        --ckpt results/verifier/ps_safety/best.pt --out results/verifier/ps_safety/analytic_drivable
 
 Runs on the validation split of the training run (--val-frac / --split-seed as in training), on CPU by default.
 Reports, per tolerance (a corner within that many metres of a lane polygon counts as inside):
@@ -65,7 +65,7 @@ def verifier_probs(ckpt, dp_args, files, device, batch_size, num_workers):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", required=True)
-    ap.add_argument("--ckpt", default=str(ROOT / "results" / "verifier" / "w3_oracle" / "best.pt"))
+    ap.add_argument("--ckpt", default=str(ROOT / "results" / "verifier" / "ps_safety" / "best.pt"))
     ap.add_argument("--dp-args", default=str(ROOT / "checkpoints" / "args.json"))
     ap.add_argument("--val-frac", type=float, default=0.1)
     ap.add_argument("--split-seed", type=int, default=0)

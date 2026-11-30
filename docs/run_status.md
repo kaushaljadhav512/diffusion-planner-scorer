@@ -73,7 +73,7 @@ without contention (see "Speed" below); — = not timed cleanly.
 ## Scale-out: `ps_safety` on the full split and reactive (2026-11-30)
 
 K = 16; `ps_safety` and `pdm_sl` at noise 1.5, vanilla DP = `first` at noise 0.5; 3 seeds (verifier seed = sampling
-seed). NR = non-reactive agents, R = reactive. Batch `scripts/batches/run_scaleout.sh` (per-step-labels); summaries on
+seed). NR = non-reactive agents, R = reactive. Batch `scripts/batches/run_scaleout.sh`; summaries on
 aegis in `~/IDL_project/dps-per-step/runs/scaleout_{100,full}_summary.txt`.
 
 | Split | Vanilla DP | `pdm_sl` | `ps_safety` |
@@ -243,7 +243,7 @@ All remote work runs on aegis (`ssh aegis`, account shared with Shubham). Ask be
 
 | What | Path on aegis |
 | --- | --- |
-| `ps_safety` checkpoints | seed 0 committed: `results/verifier/ps_safety/best.pt` (load from `per-step-labels`); all seeds on aegis in `~/IDL_project/dps-per-step/runs/ps_safety/seed{0,1,2}/` |
+| `ps_safety` checkpoints | seed 0 committed: `results/verifier/ps_safety/best.pt`; all seeds on aegis in `~/IDL_project/dps-per-step/runs/ps_safety/seed{0,1,2}/` |
 | S1-EP checkpoints, logs, closed-loop batch logs | `~/IDL_project/dps-true-e/runs/s1_ep_cv/seed{0,1,2}/` (`best.pt`, `log.jsonl`), `runs/*.log` |
 | S1 checkpoints | `~/IDL_project/dps-step-lane-features/runs/s1_step_lane_scalars/seed{0,1,2}/best.pt` |
 | w6 checkpoints | `~/IDL_project/dps-timestep-verifier/runs/w6_timestep/seed{0,1,2}/best.pt` |
@@ -256,7 +256,7 @@ All remote work runs on aegis (`ssh aegis`, account shared with Shubham). Ask be
 Checkouts on aegis: `diffusion-planner-scorer` is the `main` branch (the conda env's editable install points there, so
 `import diffusion_planner` gets `main`'s code; update with `git pull --ff-only`). `dps-true-e` is a detached checkout of
 `origin/main` (update with `git fetch origin && git switch --detach origin/main`); its `runs/` holds the S1-EP runs.
-`dps-per-step` is branch `per-step-labels` (the `ps_safety` code, its runs in `runs/`, the scale-out batch); `dps-min-e`
+`dps-per-step` is branch `per-step-labels` (merged into `main` on 2026-11-30; `ps_safety`'s runs are in its `runs/`); `dps-min-e`
 (branch `min-e`) and `dps-e6` (E6 code, never run) are on side branches. Worktrees on older branches, where code
 differs from `main` (run them with `PYTHONPATH=$PWD`): `dps-closed-loop`
 (`closed-loop`), `dps-step-lane-features`, `dps-timestep-verifier`, `dps-analytic-pretrain`, `dps-drivable-check`,
@@ -269,9 +269,9 @@ differs from `main` (run them with `PYTHONPATH=$PWD`): `dps-closed-loop`
 | Selectors: `first`, `random`, `pdm`, `pdm_sl`, `pdm_sl_ep`, `pdm_sl_ep_<median\|first\|cv\|ca>`, `oracle*`, `verifier`, `verifier_ep_cv` | `diffusion_planner/scorer/selectors.py`, `SELECTOR=` in `scripts/run_sim.sh` |
 | Challenges `nr`, `r`, `ol` (open loop); `VERIFIER_TAG`, `VERIFIER_RAW=predicted\|computed` | `scripts/run_sim.sh` |
 | Verifier training, `--progress-mode pdm\|ep_cv`, `--sidecar` | `diffusion_planner/scorer/train.py` |
-| `ps_safety` training and loading (`--step-weight`, `--step-metrics`, `--agg-tau`, `--speed-skip-current`, `--step-pos-weight`) | branch `per-step-labels` (not yet on `main`); command in `results/verifier/README.md` |
-| Run a verifier in closed loop | `SELECTOR=verifier\|verifier_ep_cv VERIFIER_CKPT=<best.pt> VERIFIER_TAG=<name> bash scripts/run_sim.sh dp_k test14-hard-100 nr` (set `VERIFIER_CKPT`: the default is the old `w3_oracle`) |
+| `ps_safety` training (`--step-weight`, `--step-metrics`, `--agg-tau`, `--speed-skip-current`, `--step-pos-weight`) | `diffusion_planner/scorer/train.py`; command in `results/verifier/README.md` |
+| Run a verifier in closed loop | `SELECTOR=verifier\|verifier_ep_cv VERIFIER_CKPT=<best.pt> VERIFIER_TAG=<name> bash scripts/run_sim.sh dp_k test14-hard-100 nr` (the default `VERIFIER_CKPT` is `results/verifier/ps_safety/best.pt`; use `verifier_ep_cv` with `VERIFIER_RAW=computed` for it) |
 | Computed route progress, CLS-style progress score | `diffusion_planner/scorer/route_progress.py` |
-| S1-EP sidecar builder | `scripts/make_epcv_sidecar.py`; per-step sidecar: `scripts/make_step_sidecar.py` (branch `per-step-labels`) |
+| Sidecar builders | `scripts/make_epcv_sidecar.py` (S1-EP), `scripts/make_step_sidecar.py` (per-step labels) |
 | Batch scripts used for these runs | `scripts/batches/` |
 | Diagnostics (with README) | `scripts/diag/`, outputs in `results/diag/` |

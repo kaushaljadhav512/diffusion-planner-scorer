@@ -1,17 +1,10 @@
 # Verifier checkpoints and training results
 
-Two runs are kept here: `ps_safety`, the final learned selector, and `w3_oracle`, the first full-data run, kept only
-because it is still the default `VERIFIER_CKPT` in `scripts/run_sim.sh` and a few other scripts (to be replaced by
-`ps_safety` once branch `per-step-labels` is on `main`). Earlier runs (the week-3 overfit checks and learning-rate sweep,
-`w3_ego`, `w4_cv_paired`) were removed on 2026-11-30 and remain in git history; the model lineage and its numbers are
-in `docs/verifier_architecture.md`.
-
-Each run has `log.jsonl` (metrics per epoch), `best_metrics.json`, `train.log` and the best-epoch checkpoint `best.pt`.
-
-## `w3_oracle` (superseded, week 3)
-
-Task 3.1: full data, oracle labels, constant ego state; best regret 0.0362 at epoch 10. `diagnostic/`:
-`scripts/diagnose_verifier.py`. Load with `Verifier.load(ckpt, "checkpoints/args.json")` on `main`.
+`ps_safety/` holds the final learned selector: the seed-0 checkpoint, `best_metrics.json`, `log.jsonl` (metrics per
+epoch) and `train.log`. It is the default `VERIFIER_CKPT` in `scripts/run_sim.sh` and the default `--ckpt` of the
+diagnostic scripts. Earlier runs (week-3 overfit checks and learning-rate sweep, `w3_oracle`, `w3_ego`, `w4_cv_paired`)
+were removed on 2026-11-30 and remain in git history; the model lineage and its numbers are in
+`docs/verifier_architecture.md`.
 
 ## `ps_safety` (final learned selector, 2026-11-29)
 
@@ -20,10 +13,9 @@ Task 3.1: full data, oracle labels, constant ego state; best regret 0.0362 at ep
 collision 0.804 / TTC 0.792. Also `best_metrics.json`, `log.jsonl` (per epoch) and `train.log`.
 SHA-256 `c21f4003ea0ebbe1ed3a57bf9c0f910fb79fa84bbbe2b2484f321ab5beb4eb18`.
 
-**Load it from the `per-step-labels` branch.** Its hparams (`agg_tau`, `speed_skip_current`, `step_heads`) are not
-in main's `Verifier` yet, so `Verifier.load(ckpt, "checkpoints/args.json")` fails on main.
+Load with `Verifier.load("results/verifier/ps_safety/best.pt", "checkpoints/args.json")`.
 
-Training (branch `per-step-labels`, `~/nuplan/labels/` on aegis):
+Training (labels and sidecars in `~/nuplan/labels/` on aegis; see `docs/label_report.md`):
 
 ```
 python -m diffusion_planner.scorer.train --data train-labels-2k --labels cv --split-seed 0 --arch timestep \

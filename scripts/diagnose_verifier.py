@@ -2,9 +2,9 @@
 Where the verifier's selection errors come from, compared with PDM+SL, on the held-out scenarios of a training run.
 
     python scripts/diagnose_verifier.py --data $NUPLAN_HOME/labels/train-labels-2k \
-        --ckpt results/verifier/w3_oracle/best.pt --out results/verifier/w3_oracle/diagnostic
+        --ckpt results/verifier/ps_safety/best.pt --out results/verifier/ps_safety/diagnostic
 
-Use the same --val-frac / --split-seed as the training run (w3_oracle: 0.1 / 0) so the samples are the run's
+Use the same --val-frac / --split-seed as the training run (ps_safety: 0.1 / 0) so the samples are the run's
 validation set. Reports:
 
 1. Per-metric prediction quality over all candidates of the val samples: mean label, MAE and Brier score of the
@@ -154,7 +154,7 @@ def print_table(title: str, rows):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", required=True, help="label dir (one subdirectory per scenario)")
-    ap.add_argument("--ckpt", default=str(ROOT / "results" / "verifier" / "w3_oracle" / "best.pt"))
+    ap.add_argument("--ckpt", default=str(ROOT / "results" / "verifier" / "ps_safety" / "best.pt"))
     ap.add_argument("--dp-args", default=str(ROOT / "checkpoints" / "args.json"))
     ap.add_argument("--labels", choices=["oracle", "cv"], default="oracle", help="target the selection is judged by")
     ap.add_argument("--val-frac", type=float, default=0.1)

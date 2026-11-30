@@ -17,7 +17,7 @@ Batch scripts that launched the closed-loop, open-loop and training runs are in 
 | `check_e_estimates.py` | Offline error of training-free estimates of the human's 4 s progress (E) vs the logged value | `check_e_estimates.txt` |
 | `cheap_check_cv_target.py` | S1 picks scored against the CLS-style target (constant-velocity E), as is and with E at inference | `cheap_check_cv_target.txt` |
 
-| `attn_diag.py` (2026-11-30) | `ps_safety`'s cross-attention share per key group (agents, static, lanes, route, ego), per layer and head, and offline metrics with key groups hidden at inference. Needs branch `per-step-labels` | `attn_diag_ps_safety_seed0.json` |
+| `attn_diag.py` (2026-11-30) | `ps_safety`'s cross-attention share per key group (agents, static, lanes, route, ego), per layer and head, and offline metrics with key groups hidden at inference. | `attn_diag_ps_safety_seed0.json` |
 
 `run_sim_probe.sh` is `scripts/run_sim.sh` with the verifier selector pointed at `probe_selector.VerifierProbe`
 (`PYTHONPATH` must include this directory).

@@ -146,7 +146,7 @@ layer, 0.3 m tolerance), so part of drivable-area regret may not cost CLS.
   stalls at 0.019.
 
 S1 training command (seeds 0–2; S1-EP's is in [s1_ep_architecture.md](s1_ep_architecture.md), `ps_safety`'s in
-`results/verifier/README.md`; the `ps_safety` flags are on branch `per-step-labels`, not yet on `main`):
+`results/verifier/README.md`):
 
 ```bash
 python -m diffusion_planner.scorer.train --data ~/nuplan/labels/train-labels-2k --out runs/s1_step_lane_scalars/seed<s> \
@@ -159,7 +159,7 @@ python -m diffusion_planner.scorer.train --data ~/nuplan/labels/train-labels-2k 
   references first, random and PDM. Within-scene pair accuracy per metric on mixed samples is the most useful
   diagnostic (`scripts/diagnose_verifier.py`). Offline regret has misranked closed loop three times; CLS decides.
 - **Closed loop:** `SELECTOR=verifier` (or `verifier_ep_cv` with `VERIFIER_RAW=computed` for S1-EP and `ps_safety`) in `scripts/run_sim.sh`, with
-  `VERIFIER_CKPT` set explicitly (the default is the old `w3_oracle` checkpoint) and `VERIFIER_TAG` naming the run.
+  `VERIFIER_CKPT` (default `results/verifier/ps_safety/best.pt`) and `VERIFIER_TAG` naming the run.
   Batch scripts: `scripts/batches/run_cl.sh`, `run_s1_ep_cv.sh`.
 - **Runtime** (RTX 5080, no contention, K = 16): w6 3.7 ms per step, S1 and S1-EP 6.5 ms, of which 2.9 ms are the
   per-step lane values and 2.2 ms the verifier's own DP encoder pass (`VerifierSelector` does not reuse the sampler's

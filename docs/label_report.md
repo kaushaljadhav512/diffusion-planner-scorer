@@ -132,4 +132,4 @@ simulation logs: the sidecars below replay them.
 | --- | --- | --- |
 | `~/nuplan/labels/train-labels-2k-ego` | the human's logged speed and acceleration patched into `ego_current_state` (not the simulated ego's) | `scripts/patch_ego_state.py` |
 | `~/nuplan/labels/train-labels-2k-epcv` | simulated ego speed and computed route progress per candidate (S1-EP) | `scripts/make_epcv_sidecar.py` |
-| `~/nuplan/labels/train-labels-2k-step` (branch `per-step-labels`) | PDM's per-step events (collision, drivable, direction, TTC, overspeed), checked against `metrics_cv`; trains `ps_safety` | `scripts/make_step_sidecar.py` |
+| `~/nuplan/labels/train-labels-2k-step` | PDM's per-step events (collision, drivable, direction, TTC, overspeed), checked against `metrics_cv`; trains `ps_safety` | `scripts/make_step_sidecar.py` |

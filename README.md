@@ -6,7 +6,7 @@ This repository is built on [Diffusion-Planner](https://github.com/ZhengYinan-AI
 
 **Project status:** the final learned selector is `ps_safety`, a per-step transformer verifier that picks among 16 Diffusion Planner samples. On the full Test14-hard it scores 76.26 non-reactive and 69.82 reactive (3 seeds), against 75.16 / 68.73 for vanilla Diffusion Planner, and selects in 7.7 ms per step against 30.6 ms for rule-based PDM selection. Results, plan and docs start at [`docs/run_status.md`](docs/run_status.md).
 
-This document describes how to set up the nuPlan workspace on a local machine and reproduce the midterm baseline: the released Diffusion Planner checkpoint, evaluated in closed-loop simulation on the Test14-hard benchmark with non-reactive (NR) and reactive (R) traffic agents.
+This document describes how to set up the nuPlan workspace, reproduce the midterm baseline (the released Diffusion Planner checkpoint on Test14-hard with non-reactive (NR) and reactive (R) agents, sections 0–6), and reproduce the final results with the learned selector `ps_safety` (section 7).
 
 ---
 
@@ -108,6 +108,37 @@ git add results/ && git commit -m "Diffusion Planner Test14-hard baseline (NR + 
 ```
 The summary lists each score alongside the published values (75.99 NR, 69.22 R) and the difference. Also record the hardware used (CPU, RAM, GPU) and the wall-clock time of each run.
 
+## 7. Final results: best-of-K selection with `ps_safety`
+
+Diffusion Planner samples K = 16 candidate plans per step (initial-noise std 1.5) and a selector picks one. The committed checkpoint `results/verifier/ps_safety/best.pt` is the default for the learned selectors.
+
+**Evaluate** (test split only; each full run is 272 scenarios):
+```bash
+# ps_safety, the learned selector
+K=16 NOISE=1.5 SEED=0 SELECTOR=verifier_ep_cv VERIFIER_RAW=computed VERIFIER_TAG=ps_safety \
+  VERIFIER_CKPT=results/verifier/ps_safety/best.pt bash scripts/run_sim.sh dp_k test14-hard nr   # and: r
+# rule-based PDM selection (pdm_sl) and vanilla Diffusion Planner (first candidate at noise 0.5), for comparison
+K=16 NOISE=1.5 SEED=0 SELECTOR=pdm_sl bash scripts/run_sim.sh dp_k test14-hard nr
+K=16 NOISE=0.5 SEED=0 SELECTOR=first  bash scripts/run_sim.sh dp_k test14-hard nr
+python scripts/summarize_results.py --split test14-hard
+```
+Repeat with `SEED=1` and `SEED=2` for the 3-seed means. `scripts/batches/run_scaleout.sh` runs the whole grid. Expected (3 seeds, CLS): `ps_safety` 76.26 NR / 69.82 R, `pdm_sl` 75.90 / 71.95, vanilla 75.16 / 68.73. Selection takes 7.7 ms per step for `ps_safety` and 30.6 ms for `pdm_sl` (`docs/run_status.md`, "Speed").
+
+**Train** (needs a nuPlan train-split archive under `nuplan-v1.1/trainval/` and a GPU; about 2.5 h for the labels, then the two sidecars on CPU, then 2.3 h of training per seed):
+```bash
+python scripts/make_train_filter.py                                          # 2,000 training scenarios
+SELECTOR=label NOISE=1.5 bash scripts/run_sim.sh dp_k train-labels-2k nr     # 59,760 labelled samples; keep its simulation logs
+SIMLOG=$NUPLAN_EXP_ROOT/exp/simulation/closed_loop_nonreactive_agents/dp_k16_label_noise1.5/train-labels-2k/<timestamp>/simulation_log
+L=$NUPLAN_HOME/labels
+python scripts/make_epcv_sidecar.py --labels $L/train-labels-2k --simlog $SIMLOG --out $L/train-labels-2k-epcv
+python scripts/make_step_sidecar.py --labels $L/train-labels-2k --simlog $SIMLOG --out $L/train-labels-2k-step
+python -m diffusion_planner.scorer.train --data $L/train-labels-2k --labels cv --split-seed 0 --arch timestep \
+  --epochs 30 --step-lane scalars --progress-mode ep_cv --progress-weight 0 \
+  --sidecar $L/train-labels-2k-epcv $L/train-labels-2k-step --agg-tau 0.2 --speed-skip-current \
+  --step-pos-weight 9.8 5.3 10.8 6.2 --step-weight 1 --step-metrics collision ttc --seed 0 --out runs/ps_safety/seed0
+```
+How the model works: `docs/verifier_architecture.md`. Labels: `docs/label_report.md`. All results: `docs/run_status.md`.
+
 ---
 
 ## Troubleshooting
@@ -124,17 +155,21 @@ The summary lists each score alongside the published values (75.99 NR, 69.22 R) 
 ## Repository layout
 
 ```
-diffusion_planner/            Diffusion Planner package (upstream code; project extensions are added here)
+diffusion_planner/            Diffusion Planner package (upstream code); diffusion_planner/scorer/ holds the selectors and the learned verifier
 checkpoints/                  released Diffusion Planner checkpoint (downloaded by bootstrap; not version-controlled)
 setup/config.env              paths and pinned upstream commits (override NUPLAN_HOME via export)
 setup/bootstrap.sh            one-time environment installation
 setup/download_nuplan.sh      download and arrange nuPlan archives
-scripts/run_sim.sh            single closed-loop simulation (planner, split, nr|r)
+scripts/run_sim.sh            single closed-loop simulation (planner, split, nr|r|ol), with SELECTOR= for best-of-K selection
 scripts/run_baselines.sh      grid of simulations followed by a summary
 scripts/summarize_results.py  results table with comparison against published scores
 scripts/plot_baseline.py      per-scenario-type CLS figure for the report
+scripts/make_*_sidecar.py     label sidecars for verifier training (see docs/label_report.md)
+scripts/batches/              batch scripts that launched the reported runs
+scripts/diag/                 one-off diagnostics behind the docs (README inside)
+tests/                        pytest suite (pytest tests/)
 docs/                         project docs; start at docs/run_status.md
-results/                      committed result tables
+results/                      committed result tables; results/verifier/ps_safety/ is the final checkpoint
 report/                       midterm/final report sources and figures, progress report PDF, video deck (video_deck/)
 third_party/                  nuplan-devkit and tuplan_garage (created by bootstrap; not version-controlled)
 ```
