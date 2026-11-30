@@ -4,6 +4,8 @@ CMU 11-785 course project. The project proposal is in [`docs/IDL_Project_proposa
 
 This repository is built on [Diffusion-Planner](https://github.com/ZhengYinan-AIR/Diffusion-Planner) (Zheng et al., ICLR 2025), starting from upstream commit `a3a621f`. The upstream README is kept as [`UPSTREAM_README.md`](UPSTREAM_README.md). All credit for the base planner belongs to its authors; this repository is private and for coursework only.
 
+**Project status:** the final learned selector is `ps_safety`, a per-step transformer verifier that picks among 16 Diffusion Planner samples. On the full Test14-hard it scores 76.26 non-reactive and 69.82 reactive (3 seeds), against 75.16 / 68.73 for vanilla Diffusion Planner, and selects in 7.7 ms per step against 30.6 ms for rule-based PDM selection. Results, plan and docs start at [`docs/run_status.md`](docs/run_status.md).
+
 This document describes how to set up the nuPlan workspace on a local machine and reproduce the midterm baseline: the released Diffusion Planner checkpoint, evaluated in closed-loop simulation on the Test14-hard benchmark with non-reactive (NR) and reactive (R) traffic agents.
 
 ---
@@ -139,4 +141,4 @@ third_party/                  nuplan-devkit and tuplan_garage (created by bootst
 
 ## Known limitation: Diffusion Planner with refinement
 
-The paper's rule-based refinement variant is not included in the public release. The authors used the refinement module from State Transformer 2 ([Diffusion-Planner#14](https://github.com/ZhengYinan-AIR/Diffusion-Planner/issues/14)). The midterm baseline therefore covers only the model without refinement. The rule-based comparison baseline will either port the STR2 refinement module or select among sampled candidates using the PDM-Closed scorer; this choice has not yet been made.
+The paper's rule-based refinement variant is not included in the public release. The authors used the refinement module from State Transformer 2 ([Diffusion-Planner#14](https://github.com/ZhengYinan-AIR/Diffusion-Planner/issues/14)). The midterm baseline therefore covers only the model without refinement. The rule-based comparison baseline selects among sampled candidates with the PDM-Closed scorer plus nuPlan's speed-limit metric (`pdm_sl`) instead of porting the STR2 refinement module.

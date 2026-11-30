@@ -1,6 +1,7 @@
 # S1 Closed-Loop Diagnosis
 
-Nov 27, 2026. Closed-loop numbers here are S1's; S1-EP's are in [run_status.md](run_status.md).
+Nov 27, 2026. Closed-loop numbers here are S1's; S1-EP's and the final learned selector `ps_safety`'s are in
+[run_status.md](run_status.md).
 
 S1 trails PDM+SL by 2.92 CLS (non-reactive, Test14-hard-100, 3 seeds), and two pedestrian-crossing scenarios carry two-thirds of that gap: S1 picks faster plans and hits a pedestrian in every seed.
 
@@ -100,7 +101,7 @@ The open-loop drop is a separate, smaller problem: wrong route choices at turns,
 
 The pedestrian checks point to a scoring weakness first and the 10-pedestrian cap second.
 
-- **No per-step agent geometry (open).** S1's step tokens carry 14 exact lane values per step but nothing exact about agents: it judges a conflict only through cross-attention to Diffusion Planner's pooled agent tokens. In `e94b99e48b355de6` the pedestrian is visible and the conflict is within 4 s on 50 of 59 steps, yet S1 keeps picking that plan. Lane values lifted drivable pair accuracy from 0.57 to 0.66; per-step agent values, per-step collision labels and a pairwise collision loss are the planned fix ([future_directions.md](future_directions.md)).
+- **No per-step agent geometry (open).** S1's step tokens carry 14 exact lane values per step but nothing exact about agents: it judges a conflict only through cross-attention to Diffusion Planner's pooled agent tokens. In `e94b99e48b355de6` the pedestrian is visible and the conflict is within 4 s on 50 of 59 steps, yet S1 keeps picking that plan. Lane values lifted drivable pair accuracy from 0.57 to 0.66. Per-step collision and TTC labels were added later (`ps_safety`): collision pair accuracy 0.752 → 0.804 offline and collision-free 87.8% → 88.5% in closed loop (hard-100, 3 seeds). Per-step agent values remain a stretch direction ([future_directions.md](future_directions.md)); whether `ps_safety` still fails these two scenes has not been checked.
 - **Speed bias from the progress label (tested).** S1's label scores progress against the fastest of the 16 candidates, which rewards speed. S1-EP removes that reward (progress capped at the ego's constant-velocity progress): comfort rose 7 points, but collision-free and TTC did not move, so the collision head itself is the problem.
 - **The 10-pedestrian cap (confirmed in one scene, open).** In `159942fd13675580` the pedestrian S1 hits is outside its input on 27 of 52 steps, while S1 accelerates. PDM+SL checks every agent.
 - **Not yet checked:** the left-turn route choice (`0cd6cff135c25fa9`) and the intersection collision (`40e1f34c92255a0e`).

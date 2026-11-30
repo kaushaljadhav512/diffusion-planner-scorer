@@ -1,7 +1,8 @@
 # Verifier architecture
 
-How the learned verifier is built, trained and run: the per-step (timestep) model behind w6, S1 and S1-EP. Results
-live in [run_status.md](run_status.md); S1-EP's training target is in [s1_ep_architecture.md](s1_ep_architecture.md).
+How the learned verifier is built, trained and run: the per-step (timestep) model behind w6, S1, S1-EP and the final
+learned selector, `ps_safety`. Results live in [run_status.md](run_status.md); S1-EP's training target, which
+`ps_safety` keeps, is in [s1_ep_architecture.md](s1_ep_architecture.md).
 
 Code: `diffusion_planner/scorer/`: `model.py` (`Verifier`, `_timestep_forward`), `lane_features.py` (per-step lane
 values), `train.py`, `metrics.py` (`combined_score`), `selectors.py` (`VerifierSelector`, `verifier_ep_cv`).
@@ -18,10 +19,13 @@ regret (random 0.0625, PDM+SL 0).
 | w7 | `--objective classify` | w6 with one pooled score per candidate, softmax over the 16 | 0.0364 ± 0.0004 (top-1 0.848) | no |
 | **S1** | `--step-lane scalars` | w6 + 14 exact lane values per step | **0.0324 ± 0.0010** | yes |
 | S2 | `--step-lane segments` | S1 + attention pool over the 36 nearest lane segments per step | 0.0327 ± 0.0010 | no: no gain, 20% slower |
-| **S1-EP** | `--progress-mode ep_cv` | S1 retrained on a CLS-style progress target, progress computed | 0.0196 (own target) | **current best** |
+| S1-EP | `--progress-mode ep_cv` | S1 retrained on a CLS-style progress target, progress computed | 0.0196 (own target) | base of `ps_safety` |
+| **`ps_safety`** | `--step-weight 1 --step-metrics collision ttc --agg-tau 0.2 --speed-skip-current` | S1-EP + per-step collision and TTC labels, sharper max over steps | 0.0192 (seed 0, S1-EP's target) | **final** |
 
 What each step bought: per-step queries (w5 → w6) raised within-scene collision pair accuracy from 0.57 to 0.78 and
-improved TTC, but left drivable area at 0.57. The lane values (w6 → S1) lifted drivable pair accuracy to 0.66.
+improved TTC, but left drivable area at 0.57. The lane values (w6 → S1) lifted drivable pair accuracy to 0.66. The
+per-step labels (S1-EP → `ps_safety`) lifted collision pair accuracy from 0.752 to 0.804 (seed 0) at the cost of
+drivable (0.683 → 0.630).
 
 ## Inputs
 
@@ -83,9 +87,9 @@ frozen.
 
 | Metric (PDM type, CLS weight) | Readout from the 41 step vectors |
 | --- | --- |
-| No at-fault collision, drivable area, driving direction (multipliers) | per-step failure logit, smooth max (logsumexp) over steps |
+| No at-fault collision, drivable area, driving direction (multipliers) | per-step failure logit, smooth max τ · logsumexp(l / τ) over steps (τ = 1 by default, 0.2 in `ps_safety`) |
 | TTC (5) | same smooth max |
-| Speed limit (4) | per-step compliance, mean over steps |
+| Speed limit (4) | per-step compliance, mean over steps (steps 1–40 with `--speed-skip-current`, as in `ps_safety`; step 0 is the current state) |
 | Comfort (2) | attention pooling with a learned query |
 | Progress (5) | S1: raw metres from the last step (softplus × 10 m), gated by predicted safety, divided by the best of the 16. S1-EP: computed from the plan, not learned |
 
@@ -97,8 +101,9 @@ The highest score is executed; ties go to the lowest index. PDM-Closed itself dr
 use CLS weights because PDM-selected runs lost 2–3 points of speed-limit compliance
 ([headroom_report.md](headroom_report.md)).
 
-The smooth max is bounded by max_t l_t ≤ logsumexp ≤ max_t l_t + log 41 (3.71), so safe steps add up: reporting
-P(fail) = 1% needs every step near −8.3. The step head has no bias init, so an untrained model starts at P(fail) ≈
+The smooth max is bounded by max_t l_t ≤ τ · logsumexp(l / τ) ≤ max_t l_t + τ log 41 (3.71 at τ = 1, 0.74 at
+τ = 0.2), so at τ = 1 safe steps add up: reporting P(fail) = 1% needs every step near −8.3. τ = 0.2 makes it close to
+a hard max, which the per-step labels need (τ = 1 with them lost 3.7 CLS). The step head has no bias init, so an untrained model starts at P(fail) ≈
 0.98; the comment in `__init__` claiming P(pass) ≈ 0.98 is wrong.
 
 ## How PDM computes each label
@@ -130,13 +135,18 @@ layer, 0.3 m tolerance), so part of drivable-area regret may not cost CLS.
 - **Loss:** BCE on all 7 metric outputs with soft targets (0.5 labels kept) + 3 × listwise ranking (cross-entropy
   between softmax over the 16 of target and predicted combined scores, temperature 0.02) + smooth L1 on raw progress
   (S1). S1-EP sets `--progress-weight 0` and overwrites the progress column.
+- **Per-step loss (`ps_safety`):** BCE on the collision and TTC columns of the per-step logits against PDM's per-step
+  events (sidecar `~/nuplan/labels/train-labels-2k-step`, `scripts/make_step_sidecar.py`), weight 1, positive weights
+  √(negatives / positives) (`--step-pos-weight 9.8 5.3 10.8 6.2`). Applying it to all five per-step metrics through
+  the one shared step head hurt collision ranking, so `ps_safety` uses collision and TTC only.
 - **Optimization:** AdamW lr 3e-4, weight decay 0.01, OneCycle with 10% warm-up, batch 64 samples, gradient clip 1.0,
   30 epochs. Keeps `best.pt` (lowest validation regret) and `last.pt`. The best epoch is picked on the set results
   are reported on, which flatters every run slightly.
 - **Overfit check:** 100 samples, batch 16, lr 1e-3, 50 epochs reaches regret 0.0004 with the ranking loss; BCE alone
   stalls at 0.019.
 
-S1 training command (seeds 0–2; S1-EP's is in [s1_ep_architecture.md](s1_ep_architecture.md)):
+S1 training command (seeds 0–2; S1-EP's is in [s1_ep_architecture.md](s1_ep_architecture.md), `ps_safety`'s in
+`results/verifier/README.md`; the `ps_safety` flags are on branch `per-step-labels`, not yet on `main`):
 
 ```bash
 python -m diffusion_planner.scorer.train --data ~/nuplan/labels/train-labels-2k --out runs/s1_step_lane_scalars/seed<s> \
@@ -147,8 +157,8 @@ python -m diffusion_planner.scorer.train --data ~/nuplan/labels/train-labels-2k 
 
 - **Offline** (every epoch): regret = best target score − target score of the pick; top-1 = pick among the best;
   references first, random and PDM. Within-scene pair accuracy per metric on mixed samples is the most useful
-  diagnostic (`scripts/diagnose_verifier.py`). Offline regret has twice failed to predict closed loop; CLS decides.
-- **Closed loop:** `SELECTOR=verifier` (or `verifier_ep_cv` for S1-EP) in `scripts/run_sim.sh`, with
+  diagnostic (`scripts/diagnose_verifier.py`). Offline regret has misranked closed loop three times; CLS decides.
+- **Closed loop:** `SELECTOR=verifier` (or `verifier_ep_cv` with `VERIFIER_RAW=computed` for S1-EP and `ps_safety`) in `scripts/run_sim.sh`, with
   `VERIFIER_CKPT` set explicitly (the default is the old `w3_oracle` checkpoint) and `VERIFIER_TAG` naming the run.
   Batch scripts: `scripts/batches/run_cl.sh`, `run_s1_ep_cv.sh`.
 - **Runtime** (RTX 5080, no contention, K = 16): w6 3.7 ms per step, S1 and S1-EP 6.5 ms, of which 2.9 ms are the
@@ -158,9 +168,13 @@ python -m diffusion_planner.scorer.train --data ~/nuplan/labels/train-labels-2k 
 
 ## Known limitations
 
-- Collision ranking within a scene: in the pedestrian scenes S1 rates colliding and safe candidates alike (pair
-  accuracy 0.25 in one), so progress decides the pick ([s1_closed_loop_diagnosis.md](s1_closed_loop_diagnosis.md)).
-  No exact per-step agent geometry is given, only attention to pooled agent tokens.
+- Collision ranking within a scene: in the pedestrian scenes S1 rated colliding and safe candidates alike (pair
+  accuracy 0.25 in one), so progress decided the pick ([s1_closed_loop_diagnosis.md](s1_closed_loop_diagnosis.md)).
+  `ps_safety`'s per-step labels improve collision ranking, but no exact per-step agent geometry is given, only
+  attention to pooled agent tokens (per-step agent scalars are a stretch direction in
+  [future_directions.md](future_directions.md)).
+- Reactive agents: `ps_safety` trails `pdm_sl` by 2.1 CLS on the full Test14-hard, mostly on progress; it was trained
+  only on states from non-reactive rollouts.
 - Agent input is DP's 32 agents with at most 10 pedestrians and cyclists; PDM checks every agent.
 - Raw poses, not LQR-tracked states; the ego token carries no speed.
 - Labels come from PDM+SL-driven rollouts, so the verifier trains on states PDM+SL reaches, not its own.

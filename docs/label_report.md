@@ -64,8 +64,8 @@ What these say:
   0.0512, so it recovers about 77% of the oracle's gain. This sets the bar and the ceiling for the verifier:
   - matching PDM means a regret near 0.012;
   - the most the verifier can add over PDM selection offline is about 0.012 of combined score;
-  - its advantage is therefore expected to be cost (about 1 ms against 36 ms per step at K=16), not accuracy, as
-    the project plan already assumes.
+  - its advantage is therefore expected to be cost, not accuracy, as the project plan already assumes (measured
+    later: `ps_safety` selects in 7.7 ms against `pdm_sl`'s 30.6 ms per step at K = 16).
 
 ## 4. By scenario type
 
@@ -132,4 +132,4 @@ simulation logs: the sidecars below replay them.
 | --- | --- | --- |
 | `~/nuplan/labels/train-labels-2k-ego` | the human's logged speed and acceleration patched into `ego_current_state` (not the simulated ego's) | `scripts/patch_ego_state.py` |
 | `~/nuplan/labels/train-labels-2k-epcv` | simulated ego speed and computed route progress per candidate (S1-EP) | `scripts/make_epcv_sidecar.py` |
-| per-step collision and TTC labels (branch `per-step-labels`) | PDM's per-step events, checked against `metrics_cv` | `scripts/make_step_sidecar.py` |
+| `~/nuplan/labels/train-labels-2k-step` (branch `per-step-labels`) | PDM's per-step events (collision, drivable, direction, TTC, overspeed), checked against `metrics_cv`; trains `ps_safety` | `scripts/make_step_sidecar.py` |

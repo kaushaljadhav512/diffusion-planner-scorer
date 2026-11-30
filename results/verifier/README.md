@@ -16,7 +16,7 @@ Reference on val: PDM regret 0.0114 / top-1 0.931, First 0.0564 / 0.271, Random 
   (45%) and collision (32%) cause most of the regret, with within-scene pair accuracy 0.57 and 0.53 (near chance).
   Checkpoint not committed (`runs/w4_cv_paired/best.pt` on the GPU machine).
 
-## `ps_safety` (best learned selector, 2026-11-29)
+## `ps_safety` (final learned selector, 2026-11-29)
 
 `ps_safety/best.pt` is the seed-0 checkpoint of `ps_safety`: S1-EP plus per-step collision and TTC labels
 (`docs/future_directions.md`, direction 1). Best epoch 20 of 30, validation regret 0.0192, mixed pair accuracy

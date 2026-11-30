@@ -4,12 +4,19 @@ Updated 2026-11-30. **Start here.** This page is the current state of the projec
 
 Goal: a learned verifier that picks among Diffusion Planner's (DP's) K = 16 sampled candidates as well as rule-based
 PDM+SL selection, at a lower cost per step. Closed-loop score (CLS) in nuPlan simulation decides; offline regret has
-disagreed with closed loop twice (see "What we learned").
+misranked closed loop three times (see "What we learned").
 
-**Current best learned scorer: `ps_safety`** (S1-EP plus per-step collision and TTC labels), 77.45 CLS on
-Test14-hard-100 non-reactive, level with vanilla DP (77.43) and 1.07 below PDM+SL (78.52). On the full Test14-hard
-(272 scenarios, non-reactive) it scores 76.26, the highest of the three (PDM+SL 75.90, vanilla 75.16). With reactive
-agents it trails PDM+SL by 2–4 CLS (see "Scale-out").
+**Final learned selector: `ps_safety`** (S1-EP plus per-step collision and TTC labels; seed-0 checkpoint in
+`results/verifier/ps_safety/`). Final numbers are on the full Test14-hard (272 scenarios, K = 16, 3 seeds):
+
+| Selector | Non-reactive | Reactive | Select ms / step (K = 16) |
+| --- | --- | --- | --- |
+| vanilla DP | 75.16 ± 0.26 | 68.73 ± 0.11 | 0.02 |
+| `pdm_sl` | 75.90 ± 0.20 | **71.95 ± 0.53** | 30.6 |
+| **`ps_safety`** | **76.26 ± 0.53** | 69.82 ± 0.91 | 7.7 |
+
+`ps_safety` beats vanilla DP by 1.1 in both modes, ties `pdm_sl` non-reactive (+0.36, inside seed noise) at a quarter
+of its selection time, and trails it by 2.1 reactive. Test14-hard-100 is the screening split; details below.
 
 ## Documents
 
@@ -18,7 +25,7 @@ The docs in this folder are the source of truth. Results tables live only on thi
 | Document | What it covers |
 | --- | --- |
 | [future_directions.md](future_directions.md) | the plan: speed optimization, K ablation, and two stretch experiments |
-| [verifier_architecture.md](verifier_architecture.md) | the model (w5 → w6 → S1 → S1-EP), how PDM computes each label, training, inference |
+| [verifier_architecture.md](verifier_architecture.md) | the model (w5 → w6 → S1 → S1-EP → `ps_safety`), how PDM computes each label, training, inference |
 | [s1_ep_architecture.md](s1_ep_architecture.md) | S1-EP's target, results and how to reproduce them |
 | [s1_closed_loop_diagnosis.md](s1_closed_loop_diagnosis.md) | why S1 hits pedestrians |
 | [headroom_report.md](headroom_report.md) | weeks 1–2: best-of-K headroom, noise, `pdm_sl`, runtime |
@@ -45,9 +52,9 @@ without contention (see "Speed" below); — = not timed cleanly.
 | `pdm_sl` | PDM-Closed scoring + speed-limit metric, CLS weights (the verifier's teacher) | 78.52 ± 0.51 | 67.99 ± 0.60 | 30.6 | yes |
 | `pdm_sl_ep_ca` | PDM+SL, progress vs constant-acceleration estimate | 78.16 ± 0.66 |  | — | yes |
 | `pdm_sl_ep_first` | PDM+SL, progress vs candidate 0 (noise 0.5 / 1.5) | 77.83 ± 0.37 |  | — | yes |
+| **`ps_safety`** | S1-EP + per-step collision and TTC labels (`--step-weight 1 --step-metrics collision ttc --agg-tau 0.2`) | **77.45 ± 1.96** |  | 7.7 (same network as S1-EP) | yes, **final learned selector** |
 | vanilla DP | candidate 0 at noise 0.5 | 77.43 ± 0.43 |  | 0.02 | yes |
-| `ps_safety` | S1-EP + per-step collision and TTC labels (`--step-weight 1 --step-metrics collision ttc --agg-tau 0.2`) | 77.45 ± 1.96 |  | — | yes |
-| **S1-EP** | S1 retrained, `--progress-mode ep_cv` | **76.84 ± 1.75** |  | **7.7** | yes, best learned |
+| S1-EP | S1 retrained, `--progress-mode ep_cv` | 76.84 ± 1.75 |  | 7.7 | yes |
 | S1 | per-step verifier + 14 lane values per step | 75.60 ± 1.43 | 64.17 ± 0.88 | 6.9 | yes |
 | S1 + E at inference | S1 checkpoints, `verifier_ep_cv`, no retraining | 75.53 ± 0.79 |  | — | yes |
 | w6 | per-step verifier | 75.52 ± 2.25 | 64.36 ± 1.70 | 4.2 | yes |
@@ -57,11 +64,11 @@ without contention (see "Speed" below); — = not timed cleanly.
 - Full Test14-hard (272 scenarios): see "Scale-out" below.
 - Minimum E (2026-11-30): `pdm_sl_ep_cv` with a floor on E scored 78.93 ± 0.53 (E ≥ median progress, `cv_med`) and
   78.94 ± 0.53 (E ≥ min(median, speed limit × 4 s), `cv_floor`), against 79.17 ± 0.58 without one. No gain; closed.
-- Per-metric (NR, 3-seed means): S1-EP collision-free 87.8%, TTC 77.3%, route progress 89.6%, comfort 94.7%; S1
-  87.0 / 77.7 / 93.1 / 87.7; `pdm_sl` 89.5 / 78.7 / 93.3 / 93.3.
+- Per-metric (NR, 3-seed means): `ps_safety` collision-free 88.5%, TTC 79.7%, route progress 90.5%, comfort 93.7%;
+  S1-EP 87.8 / 77.3 / 89.6 / 94.7; S1 87.0 / 77.7 / 93.1 / 87.7; `pdm_sl` 89.5 / 78.7 / 93.3 / 93.3.
 - Offline validation regret (cv labels, split seed 0, 5,970 samples; lower is better, random 0.0625): w5 0.0370, w6
-  0.0352, w7 classifier 0.0364, S1 0.0324 ± 0.0010, S2 0.0327. S1-EP 0.0196 ± 0.0009 against its own (different)
-  target, so not comparable.
+  0.0352, w7 classifier 0.0364, S1 0.0324 ± 0.0010, S2 0.0327. S1-EP 0.0196 ± 0.0009 and `ps_safety` 0.0192 (seed 0)
+  against their own (different) target, so not comparable with the rest.
 
 ## Scale-out: `ps_safety` on the full split and reactive (2026-11-30)
 
@@ -95,8 +102,10 @@ Per-metric 3-seed means (%):
   on 272 scenarios the learned selector beats vanilla and ties `pdm_sl`.
 - Reactive: `pdm_sl` leads by 2.1 (full) and 4.3 (hard-100). On the full split `ps_safety` keeps its safety edge but
   loses on making progress and route progress (92.4 / 76.3 vs 94.9 / 80.5), where it is no better than vanilla. On
-  hard-100 it also loses collision-free and TTC. The verifier's labels come from non-reactive PDM rollouts, so it has
-  never seen agents that yield; `pdm_sl` re-simulates each step and adapts. Reactive-agent labels are the likely fix.
+  hard-100 it also loses collision-free and TTC. Likely cause: distribution shift. The verifier's labels use the same
+  constant-velocity agent forecasts `pdm_sl` uses at test time, but come only from states reached in non-reactive
+  rollouts; with reactive agents the ego reaches states the verifier never saw, while `pdm_sl` scores any state
+  exactly. Not planned to fix.
 - Timing in these batch runs is not clean (`pdm_sl` shows 43 ms per selection against 30.6 ms clean; `ps_safety` shows
   36 ms in reactive hard-100 against 7.7 ms clean). Use the "Speed" section for runtime, and re-time before quoting.
 
@@ -164,9 +173,13 @@ runs were uncontended.
 | `first` | | 0.02 | | 65.6 |
 | w6 | | 4.2 | | 69.5 |
 | S1 | | 6.9 | | 72.4 |
-| **S1-EP** | 6.6 | **7.7** | 16.8 | 73.4 |
+| **S1-EP** (= `ps_safety`'s network) | 6.6 | **7.7** | 16.8 | 73.4 |
 | `pdm_sl` | 16.8 | 30.6 | 88.3 | 98.8 |
 | S1-EP speed-up over `pdm_sl` | 2.5× | **4.0×** | 5.3× | 25 ms saved |
+
+`ps_safety` has the same network and inference path as S1-EP (the per-step labels change training only), so these
+timings apply to it; a clean re-timing of `ps_safety` itself is part of [future_directions.md](future_directions.md),
+direction 1.
 
 - Means over steps are higher for `pdm_sl` (36.7 ms at K = 16, 118.9 at K = 64) and unchanged for the verifiers, so
   the speed-up on means is 4.7× at K = 16 and 7.1× at K = 64. PDM's cost grows with K; S1-EP's nearly flat until its
@@ -179,7 +192,7 @@ runs were uncontended.
   and are not comparable: GPU work (the verifiers) queues behind other workers, PDM's CPU work mostly does not, so
   they showed S1-EP at 42.6 ms against `pdm_sl`'s 43.9.
 
-## What we learned (2026-11-25 to 11-28)
+## What we learned (2026-11-25 to 11-30)
 
 1. **Offline regret does not predict closed loop.** S1 halves random's regret offline but keeps only about 14% of
    PDM+SL's closed-loop gain; S1 with E at inference cuts regret 29% offline and gains nothing in closed loop.
@@ -200,6 +213,16 @@ runs were uncontended.
    state once it drifts from the log; E only needs to not be too high.
 7. **S1-EP** (retrained on PDM+SL labels with progress vs ego speed × 4 s, progress computed not learned): +1.24 over S1
    and +1.31 over the inference-only change (every seed). The gain is comfort; collisions and TTC are unchanged.
+8. **Per-step collision and TTC labels (`ps_safety`)** sharpen collision ranking offline (pair accuracy 0.752 → 0.804)
+   and give the best TTC of any selector (79.7%), +0.61 CLS over S1-EP on hard-100. They need a near-hard max over
+   steps (τ = 0.2; τ = 1 loses 3.7 CLS) and hurt when applied to all five metrics through one shared output layer.
+9. **Hard-100 can mislead.** On hard-100 `ps_safety` looked level with vanilla DP; on the full Test14-hard it beats it
+   by 1.1 and ties `pdm_sl`, with seed spread about a quarter as large. Final numbers use the full split.
+10. **A floor on E does not help** (`pdm_sl_ep_cv` with E ≥ median progress: 78.93 vs 79.17), so a stopped ego is not
+    what holds route progress back.
+11. **The verifier relies on lane tokens in cross-attention**: layer 1 puts 84% of its attention on them, and hiding
+    them at inference drops collision pair accuracy 0.804 → 0.745 (`scripts/diag/attn_diag.py`,
+    `results/diag/attn_diag_ps_safety_seed0.json`). Whether a model trained without them needs them is open.
 
 ## Next steps
 
@@ -224,7 +247,7 @@ All remote work runs on aegis (`ssh aegis`, account shared with Shubham). Ask be
 | S1-EP checkpoints, logs, closed-loop batch logs | `~/IDL_project/dps-true-e/runs/s1_ep_cv/seed{0,1,2}/` (`best.pt`, `log.jsonl`), `runs/*.log` |
 | S1 checkpoints | `~/IDL_project/dps-step-lane-features/runs/s1_step_lane_scalars/seed{0,1,2}/best.pt` |
 | w6 checkpoints | `~/IDL_project/dps-timestep-verifier/runs/w6_timestep/seed{0,1,2}/best.pt` |
-| Labels | `~/nuplan/labels/train-labels-2k` (59,760 samples), `-ego` (human's speed patched), `-epcv` (S1-EP sidecar) |
+| Labels | `~/nuplan/labels/train-labels-2k` (59,760 samples), `-ego` (human's speed patched), `-epcv` (S1-EP sidecar), `-step` (per-step labels, `ps_safety`) |
 | Simulation outputs | `$NUPLAN_EXP_ROOT/exp/simulation/<challenge>/<run>/test14-hard-100/<timestamp>/` (scores kept for every run) |
 | Kept simulation logs | seed 0 of S1, w6, `pdm_sl` (NR, Test14-hard-100); the label run `dp_k16_label_noise1.5/train-labels-2k/2026-11-01-21-02-35` (needed for the sidecar and `check_carpark_drivable.py`) |
 | Diagnostic scripts and outputs | `~/IDL_project/dps-closed-loop/runs/diag/` (copied to `scripts/diag/`, `results/diag/`) |
@@ -233,7 +256,9 @@ All remote work runs on aegis (`ssh aegis`, account shared with Shubham). Ask be
 Checkouts on aegis: `diffusion-planner-scorer` is the `main` branch (the conda env's editable install points there, so
 `import diffusion_planner` gets `main`'s code; update with `git pull --ff-only`). `dps-true-e` is a detached checkout of
 `origin/main` (update with `git fetch origin && git switch --detach origin/main`); its `runs/` holds the S1-EP runs.
-Worktrees on older branches, where code differs from `main` (run them with `PYTHONPATH=$PWD`): `dps-closed-loop`
+`dps-per-step` is branch `per-step-labels` (the `ps_safety` code, its runs in `runs/`, the scale-out batch); `dps-min-e`
+(branch `min-e`) and `dps-e6` (E6 code, never run) are on side branches. Worktrees on older branches, where code
+differs from `main` (run them with `PYTHONPATH=$PWD`): `dps-closed-loop`
 (`closed-loop`), `dps-step-lane-features`, `dps-timestep-verifier`, `dps-analytic-pretrain`, `dps-drivable-check`,
 `dps-no-lanes`, `dps-timestep-classifier`, `dps-verifier-ablations`.
 
@@ -244,8 +269,9 @@ Worktrees on older branches, where code differs from `main` (run them with `PYTH
 | Selectors: `first`, `random`, `pdm`, `pdm_sl`, `pdm_sl_ep`, `pdm_sl_ep_<median\|first\|cv\|ca>`, `oracle*`, `verifier`, `verifier_ep_cv` | `diffusion_planner/scorer/selectors.py`, `SELECTOR=` in `scripts/run_sim.sh` |
 | Challenges `nr`, `r`, `ol` (open loop); `VERIFIER_TAG`, `VERIFIER_RAW=predicted\|computed` | `scripts/run_sim.sh` |
 | Verifier training, `--progress-mode pdm\|ep_cv`, `--sidecar` | `diffusion_planner/scorer/train.py` |
+| `ps_safety` training and loading (`--step-weight`, `--step-metrics`, `--agg-tau`, `--speed-skip-current`, `--step-pos-weight`) | branch `per-step-labels` (not yet on `main`); command in `results/verifier/README.md` |
 | Run a verifier in closed loop | `SELECTOR=verifier\|verifier_ep_cv VERIFIER_CKPT=<best.pt> VERIFIER_TAG=<name> bash scripts/run_sim.sh dp_k test14-hard-100 nr` (set `VERIFIER_CKPT`: the default is the old `w3_oracle`) |
 | Computed route progress, CLS-style progress score | `diffusion_planner/scorer/route_progress.py` |
-| S1-EP sidecar builder | `scripts/make_epcv_sidecar.py` |
+| S1-EP sidecar builder | `scripts/make_epcv_sidecar.py`; per-step sidecar: `scripts/make_step_sidecar.py` (branch `per-step-labels`) |
 | Batch scripts used for these runs | `scripts/batches/` |
 | Diagnostics (with README) | `scripts/diag/`, outputs in `results/diag/` |
