@@ -3,7 +3,8 @@
 The experiment plan and the findings it rests on. Results tables live in [run_status.md](run_status.md); the model is
 in [verifier_architecture.md](verifier_architecture.md).
 
-Updated 2026-11-28. Starting point: S1-EP is the best learned scorer at 76.84 CLS, 1.68 below PDM+SL (78.52). Its gap
+Updated 2026-11-29. Per-step collision and TTC labels (`ps_safety`) lift S1-EP to 77.45 CLS over 3 seeds, +0.61 and
+not significant; it has the best TTC so far (79.7%, above PDM+SL's 78.7%). Starting point: S1-EP at 76.84, 1.68 below PDM+SL (78.52). Its gap
 is collisions and TTC (collision-free 87.8% vs 89.5%, TTC 77.3% vs 78.7%) and route progress (89.6% vs 93.3%). Every
 direction is judged by closed-loop CLS on Test14-hard-100 (non-reactive, 3 seeds). Offline, the guide is collision and
 TTC pair accuracy on mixed validation samples (S1-EP seed 0: 0.752 on 240 collision samples, 0.794 on 417 TTC
@@ -13,7 +14,7 @@ samples).
 
 | # | Direction | Status | Needs new labels |
 | --- | --- | --- | --- |
-| 1 | Per-step PDM labels (E0–E6) | **running**: E5 (`ps_safety` seeds 1–2) on aegis | no (sidecar built) |
+| 1 | Per-step PDM labels (E0–E6) | E0–E5 done: `ps_safety` 77.45, not significant over S1-EP; E6 next | no (sidecar built) |
 | 2 | Per-step agent features | designed, not started; after E-series | first version no; full version yes |
 | 3 | Minimum E for a stopped ego | not started; independent of 1 and 2 | no |
 | 4 | K ablation (number of candidates) | not started; first part needs no training | no |
@@ -44,7 +45,7 @@ number, so the labels can be recovered exactly.
 | E2 | Stats: positive rates, `pos_weight`, agents missing from DP's input | done (`runs/e2_step_stats.json`) | sets `pos_weight` |
 | E3 | Offline screen, seed 0, 6 runs | done; results in [run_status.md](run_status.md) | beats S1-EP seed 0 on collision pair accuracy, regret ≤ 0.0197 |
 | E4 | Closed loop, seed 0, top 3 E3 runs | done: `ps_safety` 79.64 passes; `ps_main` 75.61 and `ps_w03` 75.47 fail | CLS above S1-EP seed 0 (78.11), or collision-free up at equal CLS |
-| E5 | Winner, seeds 1–2, closed loop for all 3 | **running** (`ps_safety`, tmux `e5safety`, `scripts/batches/run_per_step_e5.sh`) | 3-seed mean above 76.84 by more than ~1.5 |
+| E5 | Winner, seeds 1–2, closed loop for all 3 | done: `ps_safety` 77.45 ± 1.96, +0.61 over S1-EP; **fails** | 3-seed mean above 76.84 by more than ~1.5 |
 | E6 | Phase 2 on the winner: pairwise collision loss, then margin heads | waiting | same gates against E5 |
 
 E3 runs, all on S1-EP's settings (`--progress-mode ep_cv --progress-weight 0 --step-lane scalars`) with
@@ -57,11 +58,25 @@ E3 runs, all on S1-EP's settings (`--progress-mode ep_cv --progress-weight 0 --s
 | `ps_main_tau1` | 1 | 1 | all five | the step loss alone (added after `ps_tau` lost) | done |
 | `ps_w03` | 0.2 | 0.3 | all five | lighter step weight | done; closed loop 75.47 |
 | `ps_w3` | 0.2 | 3 | all five | heavier step weight | done; regret too high |
-| `ps_safety` | 0.2 | 1 | collision, TTC | whether the gain is collisions alone | done; closed loop **79.64** |
+| `ps_safety` | 0.2 | 1 | collision, TTC | whether the gain is collisions alone | done; closed loop **79.64** (3 seeds 77.45) |
+| `ps_safety_tau1` | 1 | 1 | collision, TTC | whether `ps_safety` needs τ = 0.2 (added after E5) | done; closed loop 75.91: it does |
 
-E3 and E4 results are in [run_status.md](run_status.md). Offline, `ps_safety` had the best collision pair accuracy
-(0.804) but the worst drivable pair accuracy (0.630); in closed loop it scored 79.64 on seed 0, above S1-EP (78.11) and
-`pdm_sl` (78.96). `ps_w03`, best on regret, lost 2.6 CLS to S1-EP.
+Results are in [run_status.md](run_status.md). `ps_safety` won E4 (79.64 on seed 0) but averaged 77.45 over 3 seeds,
++0.61 over S1-EP and inside seed noise, so it fails E5. It still moved the targeted metrics (collision-free +0.7,
+TTC +2.4 over S1-EP), and τ = 0.2 matters: at τ = 1 the same run scored 75.91 on seed 0. Two lessons:
+
+- A per-step loss on all five metrics hurts collision ranking (`ps_main` 75.61 on seed 0). All five per-step outputs
+  come from one shared linear layer over shared step vectors; drivable-area steps are 3.5× as frequent as collision
+  steps and much easier (per-step AUROC 0.98 vs 0.90), a plausible but untested reason.
+- Offline numbers misranked closed loop again (`ps_w03`: best regret, 75.47 CLS), so the top 2–3 screened runs go to
+  closed loop rather than the offline winner alone.
+
+**Next on this direction**, on `ps_safety` as the base, seed-0 screen then 3 seeds:
+
+1. Separate per-step output layers per metric group (agents: collision, TTC; road: drivable area, direction, speed
+   limit), then rerun the all-metrics per-step loss. Tests whether shared outputs cause the `ps_main` drop; if not,
+   a last decoder layer per group with cross-attention masked to agent or lane tokens.
+2. Phase 2 below.
 
 **Phase 2 (E6), only if phase 1 helps:**
 
