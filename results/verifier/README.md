@@ -1,25 +1,22 @@
-# Verifier training results (week 3)
+# Verifier checkpoints and training results
 
-Per-run `log.jsonl` (metrics per epoch), `best_metrics.json` and `train.log`. Only the `w3_oracle` and `w3_ego` best-epoch checkpoints (`best.pt`) are committed; these early oracle-label runs are superseded (see `docs/verifier_architecture.md`). Load with `Verifier.load(ckpt, "checkpoints/args.json")`.
+Two runs are kept here: `ps_safety`, the final learned selector, and `w3_oracle`, the first full-data run, kept only
+because it is still the default `VERIFIER_CKPT` in `scripts/run_sim.sh` and a few other scripts (to be replaced by
+`ps_safety` once branch `per-step-labels` is on `main`). Earlier runs (the week-3 overfit checks and learning-rate sweep,
+`w3_ego`, `w4_cv_paired`) were removed on 2026-11-30 and remain in git history; the model lineage and its numbers are
+in `docs/verifier_architecture.md`.
 
-- `overfit`, `overfit_long`: task 2.12 with the old defaults (batch 64, lr 3e-4; 50 and 600 epochs).
-- `sweep/`: 100-sample overfit sweep, 50 epochs; name = `lr<lr>_bs<batch>_rw<rank weight>[_t<rank temperature>]`.
-  Best: `lr1e-3_bs16_rw3_t0.02` (regret 0.0004, top-1 0.80).
-- `w3_oracle`: task 3.1, full data, oracle labels, constant ego state (best regret 0.0362 at epoch 10).
-- `w3_ego`: same with the true ego state (`scripts/patch_ego_state.py`; best regret 0.0333 at epoch 19).
-- `scripts/ego_speed_probe.py`: how well the candidates imply the true ego speed (R^2 0.84, n=600).
+Each run has `log.jsonl` (metrics per epoch), `best_metrics.json`, `train.log` and the best-epoch checkpoint `best.pt`.
 
-Reference on val: PDM regret 0.0114 / top-1 0.931, First 0.0564 / 0.271, Random 0.0566.
-- `w4_cv_paired`: full data, constant-velocity labels (`--labels cv`, the PDM+SL target), constant ego state
-  (`train-labels-2k`), 30 epochs; best regret 0.0379 / top-1 0.837 against CV labels at epoch 11 (PDM+SL: 0 / 1.0).
-  Other training arguments were not recorded. `diagnostic_cv/`: `diagnose_verifier.py --labels cv`. Drivable area
-  (45%) and collision (32%) cause most of the regret, with within-scene pair accuracy 0.57 and 0.53 (near chance).
-  Checkpoint not committed (`runs/w4_cv_paired/best.pt` on the GPU machine).
+## `w3_oracle` (superseded, week 3)
+
+Task 3.1: full data, oracle labels, constant ego state; best regret 0.0362 at epoch 10. `diagnostic/`:
+`scripts/diagnose_verifier.py`. Load with `Verifier.load(ckpt, "checkpoints/args.json")` on `main`.
 
 ## `ps_safety` (final learned selector, 2026-11-29)
 
 `ps_safety/best.pt` is the seed-0 checkpoint of `ps_safety`: S1-EP plus per-step collision and TTC labels
-(`docs/future_directions.md`, direction 1). Best epoch 20 of 30, validation regret 0.0192, mixed pair accuracy
+(`docs/verifier_architecture.md`). Best epoch 20 of 30, validation regret 0.0192, mixed pair accuracy
 collision 0.804 / TTC 0.792. Also `best_metrics.json`, `log.jsonl` (per epoch) and `train.log`.
 SHA-256 `c21f4003ea0ebbe1ed3a57bf9c0f910fb79fa84bbbe2b2484f321ab5beb4eb18`.
 
