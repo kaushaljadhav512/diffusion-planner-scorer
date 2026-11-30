@@ -14,7 +14,7 @@ samples).
 
 | # | Direction | Status | Needs new labels |
 | --- | --- | --- | --- |
-| 1 | Per-step PDM labels (E0–E6) | E0–E5 done: `ps_safety` 77.45, not significant over S1-EP; E6 next | no (sidecar built) |
+| 1 | Per-step PDM labels (E0–E6) | E0–E5 done: `ps_safety` 77.45, not significant over S1-EP; E6 planned (grouped step heads, pairwise collision loss) | no (sidecar built) |
 | 2 | Per-step agent features | designed, not started; after E-series | first version no; full version yes |
 | 3 | Minimum E for a stopped ego | not started; independent of 1 and 2 | no |
 | 4 | K ablation (number of candidates) | not started; first part needs no training | no |
@@ -46,7 +46,7 @@ number, so the labels can be recovered exactly.
 | E3 | Offline screen, seed 0, 6 runs | done; results in [run_status.md](run_status.md) | beats S1-EP seed 0 on collision pair accuracy, regret ≤ 0.0197 |
 | E4 | Closed loop, seed 0, top 3 E3 runs | done: `ps_safety` 79.64 passes; `ps_main` 75.61 and `ps_w03` 75.47 fail | CLS above S1-EP seed 0 (78.11), or collision-free up at equal CLS |
 | E5 | Winner, seeds 1–2, closed loop for all 3 | done: `ps_safety` 77.45 ± 1.96, +0.61 over S1-EP; **fails** | 3-seed mean above 76.84 by more than ~1.5 |
-| E6 | Phase 2 on the winner: pairwise collision loss, then margin heads | waiting | same gates against E5 |
+| E6 | Grouped step heads and a pairwise collision loss on `ps_safety` (plan below) | planned | 3-seed CLS ≥ 78.52, or collision-free ≥ 89.5% at CLS ≥ 77.45 |
 
 E3 runs, all on S1-EP's settings (`--progress-mode ep_cv --progress-weight 0 --step-lane scalars`) with
 `--speed-skip-current` and `--step-pos-weight 9.8 5.3 10.8 6.2` (√(neg / pos) per failure metric, from E2):
@@ -71,18 +71,72 @@ TTC +2.4 over S1-EP), and τ = 0.2 matters: at τ = 1 the same run scored 75.91 
 - Offline numbers misranked closed loop again (`ps_w03`: best regret, 75.47 CLS), so the top 2–3 screened runs go to
   closed loop rather than the offline winner alone.
 
-**Next on this direction**, on `ps_safety` as the base, seed-0 screen then 3 seeds:
+### E6: the last point on collisions (planned)
 
-1. Separate per-step output layers per metric group (agents: collision, TTC; road: drivable area, direction, speed
-   limit), then rerun the all-metrics per-step loss. Tests whether shared outputs cause the `ps_main` drop; if not,
-   a last decoder layer per group with cross-attention masked to agent or lane tokens.
-2. Phase 2 below.
+Goal: close `ps_safety`'s collision gap to `pdm_sl` (collision-free 88.5% vs 89.5%, 3-seed means) and with it the
+CLS gap (77.45 vs 78.52). Two changes, each tested alone, then combined. Both build on `ps_safety`'s flags
+(`--agg-tau 0.2 --speed-skip-current --step-pos-weight 9.8 5.3 10.8 6.2 --step-weight 1`).
 
-**Phase 2 (E6), only if phase 1 helps:**
+**Step 0: collision audit (CPU, about 1 h, no training).** From the score files of `ps_safety` and `pdm_sl` (3 seeds,
+Test14-hard-100): the scenarios where `ps_safety` has an at-fault collision and `pdm_sl` does not, by agent type
+(vehicle, pedestrian or cyclist, object) and scenario type. For the worst few, rerun `ps_safety` seed 0 with simulation
+logs (8 min) and check whether the colliding agent is in DP's input (`scripts/diag/diag_collision.py`). If most of the
+remaining collisions involve agents outside the input, neither change below can fix them, and the larger agent pool
+(direction 2) comes first.
 
-- Pairwise collision loss per scene: in samples with mixed collision labels, at the first collision step, a logistic
-  loss pushes each colliding candidate's collision logit above every safe candidate's.
-- Margin heads: per-step gap to the nearest agent ahead and time to collision (from the TTC offset label), smooth L1.
+**A. Separate per-step output layers per metric group** (`--step-heads grouped`; default `shared` keeps old
+checkpoints loading).
+
+- Today one `Linear(192 → 5)` gives all five per-step logits. Grouped: an agent MLP `192 → 192 → 2` (collision, TTC)
+  and a road MLP `192 → 192 → 3` (drivable area, direction, speed limit), about 75 k parameters more. Outputs are
+  reassembled in the current column order, so `step_loss`, the smooth max and the readouts are unchanged.
+- Tests the explanation for `ps_main`'s drop: if per-step drivable labels hurt collision ranking through the shared
+  output layer, the grouped all-metrics run should keep `ps_safety`'s collision ranking and `ps_main`'s drivable one.
+- If it does not, the next step is a last decoder layer per group with cross-attention masked to agent and object
+  tokens (agent group) or lane and route tokens (road group).
+
+**B. Within-scene pairwise collision loss** (`--pair-weight w --pair-metrics collision [ttc]`).
+
+- On each candidate's collision failure logit f (the τ = 0.2 smooth max over steps). In every sample, for each pair
+  where candidate i has a worse `metrics_cv` collision label than j (0 agent, 0.5 object, 1 none):
+  loss = softplus(f_j − f_i), averaged over pairs, then over samples with at least one pair (about 4% of samples:
+  240 of 5,970 in validation).
+- Targets the measured failure directly: S1 rated colliding and safe candidates alike (pair accuracy 0.25 in
+  `e94b99e48b355de6`). The listwise ranking loss does not, since collision is one factor in the combined score.
+- A step-level variant (the logit at the first collision step) only if the candidate-level one helps.
+
+**Checkpoint choice.** Training also saves `best_pair.pt`, the epoch with the best collision + TTC pair accuracy, next
+to `best.pt` (lowest regret): the two disagreed in every E3 run.
+
+**Runs, seed 0** (about 2.2 h of training each):
+
+| Run | Change from `ps_safety` | Tests |
+| --- | --- | --- |
+| `g_safety` | grouped step heads | whether separation alone helps |
+| `g_all` | grouped step heads, per-step loss on all five metrics | whether it removes `ps_main`'s drop |
+| `p_coll1` | pairwise collision loss, weight 1 | the loss |
+| `p_coll3` | pairwise collision loss, weight 3 | a stronger push |
+| `p_both1` | pairwise loss on collision and TTC, weight 1 | TTC too |
+| `gp` | best G + best P | whether they add; queued after the screen |
+
+**Evaluation.** Closed loop is cheap (8 min) next to training (2.2 h), so every run goes to closed loop instead of
+being screened offline, which misranked closed loop three times.
+
+- Each seed-0 checkpoint (`best.pt`) runs at sampling seeds 0, 1 and 2, and `best_pair.pt` at sampling seed 0. The
+  mean over sampling seeds separates the checkpoint from sampling luck.
+- `ps_safety` seed 0 also runs at sampling seeds 1 and 2, as the baseline on the same measure.
+- Screen gate: mean CLS over the 3 sampling seeds above `ps_safety`'s, with collision-free not lower.
+- The top 2 then train seeds 1 and 2 for the standard 3-seed result (verifier seed = sampling seed).
+- Final gate: 3-seed mean CLS at or above `pdm_sl`'s 78.52, or collision-free at or above 89.5% with CLS not below
+  `ps_safety`'s 77.45.
+
+**Cost.** Screen: 5 trainings (about 11 h) plus 22 closed-loop runs (about 3 h). Then 2 winners × 2 seeds
+(about 9 h) plus their closed loop. About 1.5 days of aegis GPU time. Code: `model.py` (grouped heads), `train.py`
+(pair loss, `best_pair.pt`), a batch script like `run_per_step_e3.sh`; unit tests for the column order and for the
+pair loss on a hand-built sample.
+
+**Phase 2 extras, after E6:** margin heads (per-step gap to the nearest agent ahead and time to collision, from the
+TTC offset label, smooth L1).
 
 ## 2. Per-step agent features (next, after the E-series)
 
