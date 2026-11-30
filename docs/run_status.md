@@ -17,7 +17,7 @@ The docs in this folder are the source of truth. Results tables live only on thi
 
 | Document | What it covers |
 | --- | --- |
-| [future_directions.md](future_directions.md) | the plan, the findings it rests on, backlog of untested ideas |
+| [future_directions.md](future_directions.md) | the plan: speed optimization, K ablation, and two stretch experiments |
 | [verifier_architecture.md](verifier_architecture.md) | the model (w5 → w6 → S1 → S1-EP), how PDM computes each label, training, inference |
 | [s1_ep_architecture.md](s1_ep_architecture.md) | S1-EP's target, results and how to reproduce them |
 | [s1_closed_loop_diagnosis.md](s1_closed_loop_diagnosis.md) | why S1 hits pedestrians |
@@ -102,7 +102,7 @@ Per-metric 3-seed means (%):
 
 ## Per-step labels: E3–E5 (2026-11-29)
 
-Plan and gates: [future_directions.md](future_directions.md), direction 1. All runs on S1-EP's settings plus
+The E-series plan was in `docs/future_directions.md` before 2026-11-30 (see git history). All runs on S1-EP's settings plus
 `--agg-tau 0.2 --speed-skip-current --step-pos-weight 9.8 5.3 10.8 6.2`; runs and logs on aegis in
 `~/IDL_project/dps-per-step/runs/`.
 
@@ -203,21 +203,14 @@ runs were uncontended.
 
 ## Next steps
 
-Details and gates in [future_directions.md](future_directions.md).
+Details and gates in [future_directions.md](future_directions.md). Two experiments, two stretch:
 
-1. **Per-step PDM labels (running, branch `per-step-labels`):** E0–E2 done (sidecar matches `metrics_cv` on all
-   59,760 samples); E3–E5 done. `ps_safety` (per-step collision and TTC labels, τ = 0.2) reaches 77.45 ± 1.96 over
-   3 seeds: +0.61 over S1-EP, not significant, best TTC so far (tables above). Next: E6 (grouped per-step heads,
-   pairwise collision loss), coded on `per-step-labels` (`--step-heads grouped`, `--pair-weight`) but not queued.
-2. **Reactive agents:** `ps_safety` trails `pdm_sl` by 2–4 CLS with reactive agents, mostly on progress (Scale-out).
-   Candidate fix: labels from reactive PDM rollouts, or fine-tuning on them.
-3. Per-step agent features (gaps, TTC probe, closing speed, pedestrian time gap per step), after the E-series; plus a
-   larger agent pool without the 10-pedestrian cap at the next label regeneration.
-4. K ablation: CLS of `first`, `pdm_sl` and `ps_safety` at K = 4 to 64, offline subsampling first. All CLS so far is
-   at K = 16.
-5. Speed: re-time `ps_safety` cleanly (batch runs showed 36 ms per selection in reactive); pass the sampler's encoding
-   to the selector and speed up the lane features.
-6. Unchecked: the left-turn route errors (`0cd6cff135c25fa9`) and the intersection collision (`40e1f34c92255a0e`).
+1. **Speed optimization:** experiments 1, 2a and 4 on branch `speed-experiments` (PR #2); then route progress on the
+   GPU and a clean re-timing of `ps_safety` at K = 4 / 16 / 64.
+2. **K ablation:** `first` and `pdm_sl` at K = 4–64 done on branch `k-ablation` (PR #1); `ps_safety` at K = 4 / 8 /
+   32 / 64 next.
+3. Stretch: lane tokens in cross-attention (diagnostic done, retraining ablation next).
+4. Stretch: per-step agent scalars.
 
 ## Where things live (aegis)
 
