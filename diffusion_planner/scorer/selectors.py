@@ -344,6 +344,7 @@ class VerifierExpertProgressSelector(VerifierSelector):
         assert raw_source in ("predicted", "computed"), f"raw_source must be predicted or computed, got {raw_source}"
         self._raw_source = raw_source
         self.last_estimate = None
+        self.last_scores = None
 
     @torch.no_grad()
     def select(self, candidates: torch.Tensor, context: SelectionContext) -> torch.Tensor:
@@ -371,5 +372,6 @@ class VerifierExpertProgressSelector(VerifierSelector):
         ratio, making = expert_progress_score(raw, expert)
         probs[..., 3] = ratio
         scores = combined_score(probs) * making                             # [B, K]
+        self.last_scores = scores[0].cpu().numpy()                          # scene 0, for recorders and probes
         best = scores.max(dim=1, keepdim=True).values
         return (scores >= best - 1e-6).float().argmax(dim=1).to(candidates.device)

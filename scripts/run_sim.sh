@@ -140,6 +140,9 @@ case "$PLANNER" in
         ) ;;
       *) echo "unknown SELECTOR $SELECTOR (first | random | pdm | pdm_sl | pdm_sl_ep | pdm_sl_ep_<median|first|cv|ca> | oracle | oracle_sl | oracle_ep | label | verifier | verifier_ep_cv)"; exit 1 ;;
     esac
+    # SELECTOR_TARGET_OVERRIDE=module.Class swaps in a subclass of the selector above with the same arguments
+    # (e.g. scripts/viz/record_selectors.py, with PYTHONPATH including scripts/viz)
+    SELECTOR_TARGET="${SELECTOR_TARGET_OVERRIDE:-$SELECTOR_TARGET}"
     case "$NOISE" in
       *,*) NOISE_FIRST="${NOISE%%,*}"; NOISE_REST="${NOISE#*,}" ;;
       *)   NOISE_FIRST=null; NOISE_REST="$NOISE" ;;
