@@ -210,7 +210,7 @@ retrain S1-EP if it helps. Independent of directions 1 and 2, so it can run besi
 **Result (2026-11-30, closed).** Two floors on `pdm_sl_ep_cv`, Test14-hard-100, NR, 3 seeds (branch `min-e`,
 `ESTIMATES` `cv_med` and `cv_floor` in `selectors.py`): E ≥ median progress 78.93 ± 0.53; E ≥ min(median, speed
 limit × 4 s) 78.94 ± 0.53; no floor 79.17 ± 0.58. The two floors agree seed by seed to 0.01, so the speed-limit cap
-almost never binds, and route progress is unchanged (93.1% vs 93.3%). The stopped-ego case is not what holds route
+almost never binds. The stopped-ego case is not what holds route
 progress back; no retraining.
 
 ## 4. K ablation: number of candidates
