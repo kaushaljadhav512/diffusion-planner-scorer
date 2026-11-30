@@ -48,7 +48,8 @@ from diffusion_planner.scorer.analytic_metrics import corner_lane_distance_torch
 from diffusion_planner.scorer.lane_features import STEP_LANE_MODES
 from diffusion_planner.scorer.dataset import LabelDataset, find_samples, split_by_scenario, subsample_scenarios
 from diffusion_planner.scorer.metrics import DIRECTION_COMPLIANCE_THRESHOLD, MAX_OVERSPEED, METRICS, combined_score
-from diffusion_planner.scorer.model import ANY_STEP, ARCHS, HORIZON, PROB_EPS, PROGRESS, PROGRESS_SCALE, Verifier
+from diffusion_planner.scorer.model import ANY_STEP, ARCHS, HORIZON, PROB_EPS, PROGRESS, PROGRESS_SCALE, \
+    STEP_HEAD_MODES, Verifier
 from diffusion_planner.scorer.route_progress import constant_velocity_expert, expert_progress_score
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -238,6 +239,33 @@ def to_device(batch, device):
     return batch.to(device) if isinstance(batch, torch.Tensor) else batch
 
 
+PAIR_METRICS = {"collision": COLLISION, "ttc": TTC}
+
+
+def pair_loss(logits: torch.Tensor, target: torch.Tensor, metrics) -> torch.Tensor:
+    """
+    Within-scene pairwise loss (--pair-weight): for each metric in metrics (PAIR_METRICS names) and each pair (i, j)
+    of candidates of one sample whose target labels differ (i safer: label_i > label_j), softplus(p_j - p_i) on the
+    pass logits p, so every safer candidate's pass logit is pushed above every less safe one's. Mean over a sample's
+    pairs, then over the samples that have any; 0 (with a graph) for a batch without pairs.
+
+    Args:
+        logits: [B, K, M] verifier output (pass logits)
+        target: [B, K, M] target metric values (1 pass, 0.5 static object for collision, 0 fail)
+    """
+    loss = logits.sum() * 0.0
+    for name in metrics:
+        c = PAIR_METRICS[name]
+        p, label = logits[..., c], target[..., c]
+        safer = (label[:, :, None] - label[:, None, :]) > TIE_TOLERANCE    # [B, i, j]: i safer than j
+        n = safer.sum(dim=(1, 2))
+        has = n > 0
+        if has.any():
+            per_pair = F.softplus(p[:, None, :] - p[:, :, None]) * safer   # softplus(p_j - p_i)
+            loss = loss + (per_pair.sum(dim=(1, 2))[has] / n[has]).mean()
+    return loss
+
+
 def pairwise_accuracy(predicted: torch.Tensor, labels: torch.Tensor) -> float:
     """Among pairs (i, j) of one sample [N, K] with labels[i] > labels[j], the share with predicted[i] > predicted[j]
     (ties count half), as in scripts/diagnose_verifier.py; NaN if there is no such pair."""
@@ -373,6 +401,8 @@ def run(args, config=None) -> Dict[str, float]:
           f"{len({f.parent for f in train_files})} / {len({f.parent for f in val_files})} scenarios")
 
     assert args.arch == "plan" or args.objective == "metrics", "--arch timestep needs --objective metrics"
+    assert args.step_heads == "shared" or args.arch == "timestep", "--step-heads grouped needs --arch timestep"
+    assert args.pair_weight == 0 or args.objective == "metrics", "--pair-weight needs --objective metrics"
     analytic = args.analytic_only or args.analytic_weight > 0
     init = torch.load(args.init_from, map_location="cpu", weights_only=False) if args.init_from else None
     assert not analytic or args.arch == "timestep", "dense analytic labels need --arch timestep"
@@ -383,7 +413,8 @@ def run(args, config=None) -> Dict[str, float]:
                    use_scene=not args.no_scene, num_outputs=1 if args.objective == "classify" else len(METRICS),
                    arch=args.arch, geom_head=(analytic and (args.corner_weight > 0 or args.margin_weight > 0))
                    or bool(init and init["hparams"].get("geom_head")),
-                   step_lane=args.step_lane, agg_tau=args.agg_tau, speed_skip_current=args.speed_skip_current)
+                   step_lane=args.step_lane, agg_tau=args.agg_tau, speed_skip_current=args.speed_skip_current,
+                   step_heads=args.step_heads)
     if config is None:
         model = Verifier.from_dp_checkpoint(args.dp_args, args.dp_ckpt, device=args.device, **hparams)
     else:
@@ -405,7 +436,7 @@ def run(args, config=None) -> Dict[str, float]:
     scheduler = torch.optim.lr_scheduler.OneCycleLR(
         optimizer, max_lr=args.lr, total_steps=args.epochs * len(train_loader), pct_start=0.1)
 
-    best, log = None, open(out / "log.jsonl", "a")
+    best, best_pair, log = None, None, open(out / "log.jsonl", "a")
     for epoch in range(args.epochs):
         model.train()
         start, losses = time.time(), []
@@ -419,6 +450,8 @@ def run(args, config=None) -> Dict[str, float]:
             else:
                 lg, target, gate = apply_progress_mode(logits, batch, args.labels, args.progress_mode)
                 loss = loss_fn(lg, target, args.rank_weight, args.rank_temperature, gate)
+                if args.pair_weight > 0:
+                    loss = loss + args.pair_weight * pair_loss(lg, target, args.pair_metrics)
             if "progress_raw" in aux and args.progress_weight > 0 and not args.analytic_only:
                 loss = loss + args.progress_weight * F.smooth_l1_loss(
                     aux["progress_raw"] / PROGRESS_SCALE, batch[f"progress_{args.labels}"] / PROGRESS_SCALE)
@@ -458,11 +491,24 @@ def run(args, config=None) -> Dict[str, float]:
         if best is None or metrics[key] < best[key]:
             best = metrics
             model.save(out / "best.pt", epoch=epoch, labels=args.labels, val_metrics=metrics)
+        # Also the epoch with the best collision + TTC pair accuracy on mixed samples (best_pair.pt): in the per-step
+        # screen it never coincided with the lowest-regret epoch
+        pair = pair_score(metrics)
+        if not args.analytic_only and np.isfinite(pair) and (best_pair is None or pair > pair_score(best_pair)):
+            best_pair = metrics
+            model.save(out / "best_pair.pt", epoch=epoch, labels=args.labels, val_metrics=metrics)
     model.save(out / "last.pt", epoch=args.epochs - 1, labels=args.labels)
     log.close()
     (out / "best_metrics.json").write_text(json.dumps(best, indent=2))
+    if best_pair is not None:
+        (out / "best_pair_metrics.json").write_text(json.dumps(best_pair, indent=2))
     print(f"[train] best epoch {best['epoch']}: regret {best['all/verifier/regret']:.4f}, wrote {out}")
     return best
+
+
+def pair_score(metrics: Dict[str, float]) -> float:
+    """Collision + TTC pair accuracy on mixed samples (NaN if either is missing), the best_pair.pt criterion."""
+    return metrics.get("collision/pair_acc_mixed", float("nan")) + metrics.get("ttc/pair_acc_mixed", float("nan"))
 
 
 def parse_args(argv=None):
@@ -517,6 +563,14 @@ def parse_args(argv=None):
     ap.add_argument("--step-pos-weight", nargs="+", type=float, default=[1.0] * len(FAILURE_STEP_METRICS),
                     help="BCE pos_weight on failing steps, one per " + ", ".join(FAILURE_STEP_METRICS)
                          + " (scripts/per_step_stats.py suggests values)")
+    ap.add_argument("--step-heads", choices=STEP_HEAD_MODES, default="shared",
+                    help="timestep arch: one Linear for the five per-step outputs (shared), or an agent MLP for "
+                         "collision and TTC plus a road MLP for drivable area, direction and speed limit (grouped)")
+    ap.add_argument("--pair-weight", type=float, default=0.0,
+                    help="weight of the within-scene pairwise loss on --pair-metrics (0 = off): every safer "
+                         "candidate's pass logit above every less safe one's in the same sample")
+    ap.add_argument("--pair-metrics", nargs="+", choices=sorted(PAIR_METRICS), default=["collision"],
+                    help="metrics of the pairwise loss (--pair-weight)")
     ap.add_argument("--agg-tau", type=float, default=1.0,
                     help="timestep arch: temperature of the smooth max over steps (1 = logsumexp, as S1 / S1-EP); "
                          "about 0.2 with --step-weight")

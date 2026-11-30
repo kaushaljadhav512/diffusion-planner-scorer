@@ -15,7 +15,8 @@ from diffusion_planner.scorer.metrics import (
     COMPARED, MAX_OVERSPEED, oncoming_run_distance, overspeed, reduce_per_step, speed_limit_compliance,
 )
 from diffusion_planner.scorer.model import Verifier
-from diffusion_planner.scorer.train import STEP_METRICS, auroc_ap, step_loss, step_targets
+from diffusion_planner.scorer.model import AGENT_STEP_COLUMNS, ROAD_STEP_COLUMNS
+from diffusion_planner.scorer.train import COLLISION, STEP_METRICS, TTC, auroc_ap, pair_loss, step_loss, step_targets
 
 from test_sampling import _random_config, _scene_inputs
 from test_verifier import _write_dataset
@@ -214,6 +215,82 @@ def test_old_checkpoint_hparams_still_load(config):
                "geom_head": False, "step_lane": "none"}
     model = Verifier(config, **hparams)
     assert model.agg_tau == 1.0 and model.speed_skip_current is False
+    assert model.step_heads == "shared" and hasattr(model, "step_head")
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Grouped step heads (--step-heads grouped) and the pairwise loss (--pair-weight)
+
+
+class _Const(torch.nn.Module):
+    def __init__(self, values):
+        super().__init__()
+        self.values = torch.tensor(values, dtype=torch.float32)
+
+    def forward(self, x):
+        return self.values.expand(*x.shape[:-1], len(self.values))
+
+
+def test_grouped_step_heads_fill_the_shared_columns(config):
+    """Agent outputs land in the collision and TTC columns, road outputs in drivable, direction and speed limit."""
+    model = Verifier(config, arch="timestep", step_heads="grouped").eval()
+    assert AGENT_STEP_COLUMNS == (STEP_METRICS.index("collision"), STEP_METRICS.index("ttc"))
+    assert ROAD_STEP_COLUMNS == tuple(STEP_METRICS.index(n) for n in ("drivable", "direction", "speed"))
+    model.agent_step_head, model.road_step_head = _Const([1.0, 2.0]), _Const([3.0, 4.0, 5.0])
+    step = model._step_logits(torch.zeros(2, 41, config.hidden_dim))
+    assert step.shape == (2, 41, 5)
+    assert step[0, 0].tolist() == [1.0, 3.0, 4.0, 2.0, 5.0]
+
+
+def test_grouped_step_heads_train_both_groups(config):
+    model = Verifier(config, arch="timestep", step_heads="grouped", agg_tau=0.2)
+    torch.manual_seed(0)
+    inputs = _scene_inputs(config, batch=2)
+    candidates = torch.zeros(2, 3, 80, 4)
+    candidates[..., 0] = torch.linspace(0, 20, 80)
+    candidates[..., 2] = 1.0
+    logits, aux = model(inputs, candidates, return_aux=True)
+    assert logits.shape == (2, 3, 7) and aux["step_logits"].shape == (2, 3, 41, 5)
+    (aux["step_logits"][..., 0].sum() + aux["step_logits"][..., 1].sum()).backward()
+    assert model.agent_step_head.fc2.weight.grad.abs().sum() > 0
+    assert model.road_step_head.fc2.weight.grad.abs().sum() > 0
+    assert model.hparams["step_heads"] == "grouped" and not hasattr(model, "step_head")
+
+
+def _pair_batch(collision, ttc=None):
+    target = torch.ones(1, len(collision), 7)
+    target[0, :, COLLISION] = torch.tensor(collision)
+    if ttc is not None:
+        target[0, :, TTC] = torch.tensor(ttc)
+    return target
+
+
+def test_pair_loss_orders_safer_candidates_first():
+    target = _pair_batch([1.0, 0.0, 0.5])            # 0 safe, 1 hits an agent, 2 hits an object
+    logits = torch.zeros(1, 3, 7)
+    right, wrong = logits.clone(), logits.clone()
+    right[0, :, COLLISION] = torch.tensor([5.0, -5.0, 0.0])
+    wrong[0, :, COLLISION] = torch.tensor([-5.0, 5.0, 0.0])
+    assert pair_loss(right, target, ["collision"]) < 0.05 < 3.0 < pair_loss(wrong, target, ["collision"])
+    # Equal logits: softplus(0) = ln 2 on every pair
+    assert pair_loss(logits, target, ["collision"]).item() == pytest.approx(np.log(2))
+    # The TTC column only counts with "ttc"
+    assert pair_loss(right, target, ["ttc"]).item() == 0.0
+
+
+def test_pair_loss_without_pairs_is_zero_with_a_graph():
+    logits = torch.randn(2, 4, 7, requires_grad=True)
+    loss = pair_loss(logits, torch.ones(2, 4, 7), ["collision", "ttc"])
+    assert loss.item() == 0.0
+    loss.backward()
+    assert logits.grad is not None
+
+
+def test_pair_loss_skips_samples_without_pairs():
+    """A tied sample does not dilute the mean: two samples, one mixed, give the mixed sample's loss."""
+    target = torch.cat([_pair_batch([1.0, 0.0]), torch.ones(1, 2, 7)])
+    logits = torch.zeros(2, 2, 7)
+    assert pair_loss(logits, target, ["collision"]).item() == pytest.approx(np.log(2))
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -266,6 +343,24 @@ def test_train_with_step_loss_runs(tmp_path, config):
     assert "collision/pair_acc_mixed" in best
     checkpoint = torch.load(tmp_path / "run" / "best.pt", weights_only=False)
     assert checkpoint["hparams"]["agg_tau"] == 0.2 and checkpoint["hparams"]["speed_skip_current"] is True
+
+
+def test_train_with_grouped_heads_and_pair_loss_runs(tmp_path, config):
+    _write_dataset(tmp_path / "labels", config, n_scenarios=4, steps=4)
+    _write_step_sidecar(tmp_path / "labels", tmp_path / "step")
+    args = train_module.parse_args([
+        "--data", str(tmp_path / "labels"), "--out", str(tmp_path / "run"), "--overfit", "16", "--arch", "timestep",
+        "--epochs", "2", "--batch-size", "8", "--num-workers", "0", "--device", "cpu",
+        "--sidecar", str(tmp_path / "step"), "--step-weight", "1", "--step-metrics", "collision", "ttc",
+        "--agg-tau", "0.2", "--step-heads", "grouped", "--pair-weight", "1", "--pair-metrics", "collision", "ttc",
+    ])
+    best = train_module.run(args, config=config)
+    assert np.isfinite(best["loss"])
+    checkpoint = torch.load(tmp_path / "run" / "best.pt", weights_only=False)
+    assert checkpoint["hparams"]["step_heads"] == "grouped"
+    assert any(k.startswith("agent_step_head.") for k in checkpoint["state_dict"])
+    if np.isfinite(train_module.pair_score(best)):
+        assert (tmp_path / "run" / "best_pair.pt").exists() and (tmp_path / "run" / "best_pair_metrics.json").exists()
 
 
 def test_step_drivable_conflicts_with_analytic(tmp_path, config):
