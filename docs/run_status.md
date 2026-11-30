@@ -1,13 +1,15 @@
 # Learned verifier: status of runs
 
-Updated 2026-11-28. **Start here.** This page is the current state of the project and points to everything else.
+Updated 2026-11-30. **Start here.** This page is the current state of the project and points to everything else.
 
 Goal: a learned verifier that picks among Diffusion Planner's (DP's) K = 16 sampled candidates as well as rule-based
 PDM+SL selection, at a lower cost per step. Closed-loop score (CLS) in nuPlan simulation decides; offline regret has
 disagreed with closed loop twice (see "What we learned").
 
-**Current best learned scorer: S1-EP** (S1 retrained on a CLS-style progress target, `--progress-mode ep_cv`), 76.84
-CLS. It beats S1 (75.60) but is still below PDM+SL (78.52) and vanilla DP (77.43).
+**Current best learned scorer: `ps_safety`** (S1-EP plus per-step collision and TTC labels), 77.45 CLS on
+Test14-hard-100 non-reactive, level with vanilla DP (77.43) and 1.07 below PDM+SL (78.52). On the full Test14-hard
+(272 scenarios, non-reactive) it scores 76.26, the highest of the three (PDM+SL 75.90, vanilla 75.16). With reactive
+agents it trails PDM+SL by 2–4 CLS (see "Scale-out").
 
 ## Documents
 
@@ -51,14 +53,52 @@ without contention (see "Speed" below); — = not timed cleanly.
 | w6 | per-step verifier | 75.52 ± 2.25 | 64.36 ± 1.70 | 4.2 | yes |
 | `first` | candidate 0 at noise 1.5 | 75.13 ± 0.68 | 67.58 ± 1.56 | 0.02 | yes |
 
-- Reactive CLS: `pdm_sl` 74.18 ± 0.26, `first` 73.00 ± 0.52 (verifiers not run reactive).
-- Full Test14-hard (272 scenarios): vanilla DP 74.63 NR / 68.63 R (paper 75.99 / 69.22); `pdm_sl` at noise 1.5
-  75.90 ± 0.20 NR / 71.95 ± 0.53 R. No verifier has been run on the full split.
+- Reactive CLS: `pdm_sl` 74.18 ± 0.26, `first` 73.00 ± 0.52, vanilla DP 70.66 ± 0.50, `ps_safety` 69.84 ± 1.71.
+- Full Test14-hard (272 scenarios): see "Scale-out" below.
+- Minimum E (2026-11-30): `pdm_sl_ep_cv` with a floor on E scored 78.93 ± 0.53 (E ≥ median progress, `cv_med`) and
+  78.94 ± 0.53 (E ≥ min(median, speed limit × 4 s), `cv_floor`), against 79.17 ± 0.58 without one. No gain; closed.
 - Per-metric (NR, 3-seed means): S1-EP collision-free 87.8%, TTC 77.3%, route progress 89.6%, comfort 94.7%; S1
   87.0 / 77.7 / 93.1 / 87.7; `pdm_sl` 89.5 / 78.7 / 93.3 / 93.3.
 - Offline validation regret (cv labels, split seed 0, 5,970 samples; lower is better, random 0.0625): w5 0.0370, w6
   0.0352, w7 classifier 0.0364, S1 0.0324 ± 0.0010, S2 0.0327. S1-EP 0.0196 ± 0.0009 against its own (different)
   target, so not comparable.
+
+## Scale-out: `ps_safety` on the full split and reactive (2026-11-30)
+
+K = 16; `ps_safety` and `pdm_sl` at noise 1.5, vanilla DP = `first` at noise 0.5; 3 seeds (verifier seed = sampling
+seed). NR = non-reactive agents, R = reactive. Batch `scripts/batches/run_scaleout.sh` (per-step-labels); summaries on
+aegis in `~/IDL_project/dps-per-step/runs/scaleout_{100,full}_summary.txt`.
+
+| Split | Vanilla DP | `pdm_sl` | `ps_safety` |
+| --- | --- | --- | --- |
+| Full Test14-hard, NR | 75.16 ± 0.26 | 75.90 ± 0.20 | **76.26 ± 0.53** |
+| Full Test14-hard, R | 68.73 ± 0.11 | **71.95 ± 0.53** | 69.82 ± 0.91 |
+| Test14-hard-100, NR | 77.43 ± 0.43 | **78.52 ± 0.51** | 77.45 ± 1.96 |
+| Test14-hard-100, R | 70.66 ± 0.50 | **74.18 ± 0.26** | 69.84 ± 1.71 |
+
+Per-metric 3-seed means (%):
+
+| Split | Selector | Collision-free | TTC | Making progress | Route progress | Comfort |
+| --- | --- | --- | --- | --- | --- | --- |
+| Full, NR | vanilla DP | 87.2 | 77.5 | 98.5 | 89.7 | 91.4 |
+| Full, NR | `pdm_sl` | 87.0 | 77.9 | 97.9 | **91.3** | 93.5 |
+| Full, NR | `ps_safety` | **88.2** | **78.7** | 98.2 | 88.4 | **93.6** |
+| Full, R | vanilla DP | 86.7 | 79.8 | 92.5 | 76.7 | 85.8 |
+| Full, R | `pdm_sl` | 87.0 | 80.4 | **94.9** | **80.5** | 85.8 |
+| Full, R | `ps_safety` | **87.2** | **80.4** | 92.4 | 76.3 | **87.5** |
+| 100, R | vanilla DP | **85.8** | 78.7 | 94.0 | 79.6 | 83.7 |
+| 100, R | `pdm_sl` | **85.8** | **81.3** | **96.0** | **84.2** | 84.3 |
+| 100, R | `ps_safety` | 84.7 | 77.3 | 94.0 | 80.0 | **86.0** |
+
+- Non-reactive, full split: `ps_safety` is the best of the three, +0.36 over `pdm_sl` (inside seed noise) and +1.10 over
+  vanilla, with the best collision-free and TTC rates. So the hard-100 result (level with vanilla) does not carry over:
+  on 272 scenarios the learned selector beats vanilla and ties `pdm_sl`.
+- Reactive: `pdm_sl` leads by 2.1 (full) and 4.3 (hard-100). On the full split `ps_safety` keeps its safety edge but
+  loses on making progress and route progress (92.4 / 76.3 vs 94.9 / 80.5), where it is no better than vanilla. On
+  hard-100 it also loses collision-free and TTC. The verifier's labels come from non-reactive PDM rollouts, so it has
+  never seen agents that yield; `pdm_sl` re-simulates each step and adapts. Reactive-agent labels are the likely fix.
+- Timing in these batch runs is not clean (`pdm_sl` shows 43 ms per selection against 30.6 ms clean; `ps_safety` shows
+  36 ms in reactive hard-100 against 7.7 ms clean). Use the "Speed" section for runtime, and re-time before quoting.
 
 ## Per-step labels: E3–E5 (2026-11-29)
 
@@ -167,16 +207,16 @@ Details and gates in [future_directions.md](future_directions.md).
 
 1. **Per-step PDM labels (running, branch `per-step-labels`):** E0–E2 done (sidecar matches `metrics_cv` on all
    59,760 samples); E3–E5 done. `ps_safety` (per-step collision and TTC labels, τ = 0.2) reaches 77.45 ± 1.96 over
-   3 seeds: +0.61 over S1-EP, not significant, best TTC so far (tables above). Next: E6 (pairwise collision loss,
-   margin heads) on `ps_safety`, and separate per-step output layers per metric group so drivable labels stop hurting
-   collision ranking.
-2. Per-step agent features (gaps, TTC probe, closing speed, pedestrian time gap per step), after the E-series; plus a
+   3 seeds: +0.61 over S1-EP, not significant, best TTC so far (tables above). Next: E6 (grouped per-step heads,
+   pairwise collision loss), coded on `per-step-labels` (`--step-heads grouped`, `--pair-weight`) but not queued.
+2. **Reactive agents:** `ps_safety` trails `pdm_sl` by 2–4 CLS with reactive agents, mostly on progress (Scale-out).
+   Candidate fix: labels from reactive PDM rollouts, or fine-tuning on them.
+3. Per-step agent features (gaps, TTC probe, closing speed, pedestrian time gap per step), after the E-series; plus a
    larger agent pool without the 10-pedestrian cap at the next label regeneration.
-3. A minimum E for a stopped ego (route progress: S1-EP 89.6% vs PDM+SL 93.3%).
-4. K ablation: CLS of `first`, `pdm_sl` and S1-EP at K = 4 to 64, offline subsampling first. All CLS so far is at
-   K = 16.
-5. S1-EP on the full Test14-hard and with reactive agents. Speed is measured (4.0× faster selection than PDM+SL at
-   K = 16); remaining: pass the sampler's encoding to the selector and speed up the lane features.
+4. K ablation: CLS of `first`, `pdm_sl` and `ps_safety` at K = 4 to 64, offline subsampling first. All CLS so far is
+   at K = 16.
+5. Speed: re-time `ps_safety` cleanly (batch runs showed 36 ms per selection in reactive); pass the sampler's encoding
+   to the selector and speed up the lane features.
 6. Unchecked: the left-turn route errors (`0cd6cff135c25fa9`) and the intersection collision (`40e1f34c92255a0e`).
 
 ## Where things live (aegis)

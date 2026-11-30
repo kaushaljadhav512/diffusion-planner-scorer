@@ -3,8 +3,10 @@
 The experiment plan and the findings it rests on. Results tables live in [run_status.md](run_status.md); the model is
 in [verifier_architecture.md](verifier_architecture.md).
 
-Updated 2026-11-29. Per-step collision and TTC labels (`ps_safety`) lift S1-EP to 77.45 CLS over 3 seeds, +0.61 and
-not significant; it has the best TTC so far (79.7%, above PDM+SL's 78.7%). Starting point: S1-EP at 76.84, 1.68 below PDM+SL (78.52). Its gap
+Updated 2026-11-30. Per-step collision and TTC labels (`ps_safety`) lift S1-EP to 77.45 CLS over 3 seeds, +0.61 and
+not significant; it has the best TTC so far (79.7%, above PDM+SL's 78.7%). Scale-out (direction 5) is done: on the
+full Test14-hard, non-reactive, `ps_safety` scores 76.26 against PDM+SL's 75.90 and vanilla's 75.16, but with reactive
+agents it trails PDM+SL by 2–4 CLS. Minimum E (direction 3) gave no gain and is closed. Starting point: S1-EP at 76.84, 1.68 below PDM+SL (78.52). Its gap
 is collisions and TTC (collision-free 87.8% vs 89.5%, TTC 77.3% vs 78.7%) and route progress (89.6% vs 93.3%). Every
 direction is judged by closed-loop CLS on Test14-hard-100 (non-reactive, 3 seeds). Offline, the guide is collision and
 TTC pair accuracy on mixed validation samples (S1-EP seed 0: 0.752 on 240 collision samples, 0.794 on 417 TTC
@@ -14,11 +16,12 @@ samples).
 
 | # | Direction | Status | Needs new labels |
 | --- | --- | --- | --- |
-| 1 | Per-step PDM labels (E0–E6) | E0–E5 done: `ps_safety` 77.45, not significant over S1-EP; E6 planned (grouped step heads, pairwise collision loss) | no (sidecar built) |
+| 1 | Per-step PDM labels (E0–E6) | E0–E5 done: `ps_safety` 77.45, not significant over S1-EP; E6 coded, not queued (grouped step heads, pairwise collision loss) | no (sidecar built) |
 | 2 | Per-step agent features | designed, not started; after E-series | first version no; full version yes |
-| 3 | Minimum E for a stopped ego | not started; independent of 1 and 2 | no |
+| 3 | Minimum E for a stopped ego | done, no gain (78.93 / 78.94 vs 79.17); closed | no |
 | 4 | K ablation (number of candidates) | not started; first part needs no training | no |
-| 5 | Scale-out of the winner | after 1–2 | no |
+| 5 | Scale-out of the winner | done for `ps_safety`: full NR 76.26 (best), reactive 2–4 below PDM+SL | no |
+| 6 | Reactive-agent labels | proposed, from direction 5 | yes |
 
 Each training run is about 2.3 h on aegis per seed, followed by closed-loop runs. Ask before every GPU run on aegis.
 
@@ -204,6 +207,12 @@ With E = ego speed × 4 s, a stopped ego has E = 0, every candidate ties on prog
 speed limit × 4 s. Test it rule-based first (`pdm_sl_ep_cv` with the floor, one closed-loop batch, no training), then
 retrain S1-EP if it helps. Independent of directions 1 and 2, so it can run beside them.
 
+**Result (2026-11-30, closed).** Two floors on `pdm_sl_ep_cv`, Test14-hard-100, NR, 3 seeds (branch `min-e`,
+`ESTIMATES` `cv_med` and `cv_floor` in `selectors.py`): E ≥ median progress 78.93 ± 0.53; E ≥ min(median, speed
+limit × 4 s) 78.94 ± 0.53; no floor 79.17 ± 0.58. The two floors agree seed by seed to 0.01, so the speed-limit cap
+almost never binds, and route progress is unchanged (93.1% vs 93.3%). The stopped-ego case is not what holds route
+progress back; no retraining.
+
 ## 4. K ablation: number of candidates
 
 Every CLS so far is at K = 16. Only runtime has been measured at other K (S1-EP selects in 6.6 / 7.7 / 16.8 ms at
@@ -232,9 +241,22 @@ candidate does not depend on K; report CLS against selection ms per step as one 
 
 ## 5. Scale-out of the winner
 
+**Result (2026-11-30)** for `ps_safety`, 3 seeds (tables in [run_status.md](run_status.md), "Scale-out"): full
+Test14-hard NR 76.26 ± 0.53 (PDM+SL 75.90, vanilla 75.16); full R 69.82 ± 0.91 (PDM+SL 71.95, vanilla 68.73);
+hard-100 R 69.84 ± 1.71 (PDM+SL 74.18, vanilla 70.66). The non-reactive gain holds on the larger split; the reactive
+gap is mostly making progress and route progress, which points at the non-reactive labels (direction 6).
+
 Full Test14-hard (272 scenarios) and reactive agents. Speed is measured: S1-EP selects in 7.7 ms per step against
 PDM+SL's 30.6 ms at K = 16 ([run_status.md](run_status.md), "Speed"). Passing the sampler's encoding to the selector
 (−2.2 ms) and batching the lane features (11 ms of 15.5 at K = 64) would widen that.
+
+## 6. Reactive-agent labels (proposed)
+
+The verifier's labels come from PDM rollouts with non-reactive agents (logged futures), so it learns that agents do
+not yield. With reactive agents it under-commits: making progress 92.4% vs PDM+SL's 94.9% on the full split. Options,
+cheapest first: (a) relabel a subset of training scenes with reactive (IDM) agents in the PDM rollout and fine-tune
+`ps_safety`; (b) train on both label sets with the challenge type as an input flag; (c) full relabel. Gate: reactive
+CLS on Test14-hard-100 at least `pdm_sl`'s 74.18 without losing more than 0.5 non-reactive.
 
 ## Speed experiments
 
