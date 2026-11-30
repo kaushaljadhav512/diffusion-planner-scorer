@@ -111,6 +111,28 @@ samples; lowest-regret epoch):
 A per-step loss on all five metrics helps drivable ranking and hurts collision ranking; on collision and TTC alone it
 does the reverse.
 
+## K ablation, step 2: `first` and `pdm_sl` (2026-11-30)
+
+Plan: [future_directions.md](future_directions.md), direction 4. Test14-hard-100, non-reactive, noise 1.5, seeds 0–2,
+run on the lab PC (3 workers sharing one RTX 4080). K = 16 rows are the existing runs. Per-run and per-config rows are
+in `results/selectors_test14-hard_runs.csv` and `results/selectors_test14-hard_seeds.csv`.
+
+| K | `first` CLS | `pdm_sl` CLS | `pdm_sl` − `first` | `pdm_sl` collision-free | `pdm_sl` TTC | `pdm_sl` route progress |
+| --- | --- | --- | --- | --- | --- | --- |
+| 4 | 74.95 ± 1.09 | 77.09 ± 0.30 | +2.14 | 88.0 | 76.3 | 93.8 |
+| 8 | 75.18 ± 0.81 | 77.60 ± 0.76 | +2.41 | 89.2 | 77.3 | 93.2 |
+| 16 | 75.13 ± 0.68 | 78.52 ± 0.51 | +3.39 | 89.5 | 78.7 | 93.3 |
+| 32 | 74.89 ± 0.91 | 79.14 ± 0.67 | +4.26 | 90.5 | 79.7 | 93.2 |
+| 64 | 75.32 ± 1.67 | **79.35 ± 0.09** | +4.02 | 90.5 | 81.0 | 93.1 |
+
+- `pdm_sl` gains with K up to about 32 and then flattens (32 → 64 is inside seed noise). The gain is collisions and TTC;
+  route progress does not change. `first` is flat, as expected.
+- `pdm_sl` at K = 64 (79.35) is above `pdm_sl_ep_cv` at K = 16 (79.17), the best deployable selector in the table above.
+- Equal selection time, from the clean timings below: `pdm_sl` at K = 4 (16.8 ms) scores 77.09, already above S1-EP at
+  K = 16 (76.84, 7.7 ms). S1-EP needs more than 77.09 at K = 64 (16.8 ms) to win at equal time. S1-EP at K = 4 / 8 / 32
+  / 64 is next and needs its checkpoints.
+- The `select_ms` in these rows comes from 3 workers on one GPU, so use the clean timings below for speed.
+
 ## Speed (2026-11-28, clean)
 
 Single-worker closed-loop simulations on aegis (RTX 5080) with nothing else on the GPU or CPU, the same 10 scenarios
