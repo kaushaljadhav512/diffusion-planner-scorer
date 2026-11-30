@@ -227,6 +227,7 @@ All remote work runs on aegis (`ssh aegis`, account shared with Shubham). Ask be
 
 | What | Path on aegis |
 | --- | --- |
+| `ps_safety` checkpoints | seed 0 committed: `results/verifier/ps_safety/best.pt` (load from `per-step-labels`); all seeds on aegis in `~/IDL_project/dps-per-step/runs/ps_safety/seed{0,1,2}/` |
 | S1-EP checkpoints, logs, closed-loop batch logs | `~/IDL_project/dps-true-e/runs/s1_ep_cv/seed{0,1,2}/` (`best.pt`, `log.jsonl`), `runs/*.log` |
 | S1 checkpoints | `~/IDL_project/dps-step-lane-features/runs/s1_step_lane_scalars/seed{0,1,2}/best.pt` |
 | w6 checkpoints | `~/IDL_project/dps-timestep-verifier/runs/w6_timestep/seed{0,1,2}/best.pt` |
