@@ -39,6 +39,9 @@ ARCHS = ("plan", "timestep")
 HORIZON = 40               # plan poses PDM scores (4 s at 0.1 s); the timestep arch adds the current state
 DT = 0.1                   # [s] between plan poses
 ANY_STEP = [0, 1, 2, 4]    # METRICS a candidate fails if any scored state fails: collision, drivable, direction, ttc
+STEP_HEAD_MODES = ("shared", "grouped")
+# step_heads="grouped": the step_head columns (collision, drivable, direction, ttc, speed) each group fills
+AGENT_STEP_COLUMNS, ROAD_STEP_COLUMNS = (0, 3), (1, 2, 4)
 SPEED_LIMIT, COMFORT, PROGRESS = 5, 6, 3
 STEP_FEATURES = 9          # normalized pose (4), velocity (2), acceleration (2), speed (1)
 PROGRESS_SCALE = 10.0      # [m] unit of the raw progress head and its loss
@@ -68,7 +71,8 @@ class Verifier(nn.Module):
 
     def __init__(self, config, depth: int = 2, num_heads: int = 6, dropout: float = 0.1, use_scene: bool = True,
                  num_outputs: int = len(METRICS), arch: str = "plan", geom_head: bool = False,
-                 step_lane: str = "none"):
+                 step_lane: str = "none", agg_tau: float = 1.0, speed_skip_current: bool = False,
+                 step_heads: str = "shared"):
         """
         Args:
             config: DP config (diffusion_planner.utils.config.Config or the training args)
@@ -84,6 +88,15 @@ class Verifier(nn.Module):
                        train.py --step-lane). "none" (w6), "scalars" (exact geometry: signed corner distances, route,
                        lane under ego), "segments" (scalars plus an attention pool over the nearest lane segments,
                        with the state's token as the query)
+            agg_tau: timestep arch: temperature of the smooth max over steps of the any-step failure logits,
+                     tau * logsumexp_t(l_t / tau). 1 = plain logsumexp (S1, S1-EP); smaller tau sits closer to the
+                     max and cuts the tau * log(41) offset, which matters once each step is trained on its own label
+                     (train.py --step-weight)
+            speed_skip_current: timestep arch: the speed-limit metric averages steps 1..40 only, as the label does
+                                (False: all 41 states, as S1 and S1-EP were trained)
+            step_heads: timestep arch: "shared" (one Linear for all five per-step outputs, as before) or "grouped"
+                        (an agent MLP for collision and TTC, a road MLP for drivable area, direction and speed limit;
+                        same output columns, so the losses and readouts are unchanged)
         """
         super().__init__()
         dim = config.hidden_dim
@@ -92,11 +105,18 @@ class Verifier(nn.Module):
         assert arch == "plan" or num_outputs == len(METRICS), "the timestep arch predicts the metrics (no classifier)"
         assert step_lane in STEP_LANE_MODES, f"step_lane must be one of {STEP_LANE_MODES}"
         assert step_lane == "none" or arch == "timestep", "step_lane features need the timestep arch"
+        assert agg_tau > 0, "agg_tau must be positive"
+        assert step_heads in STEP_HEAD_MODES, f"step_heads must be one of {STEP_HEAD_MODES}"
+        assert step_heads == "shared" or arch == "timestep", "grouped step heads need the timestep arch"
         self.hparams = {"depth": depth, "num_heads": num_heads, "dropout": dropout, "use_scene": use_scene,
-                        "num_outputs": num_outputs, "arch": arch, "geom_head": geom_head, "step_lane": step_lane}
+                        "num_outputs": num_outputs, "arch": arch, "geom_head": geom_head, "step_lane": step_lane,
+                        "agg_tau": agg_tau, "speed_skip_current": speed_skip_current, "step_heads": step_heads}
         self.use_scene = use_scene
         self.arch = arch
         self.step_lane = step_lane
+        self.agg_tau = agg_tau
+        self.speed_skip_current = speed_skip_current
+        self.step_heads = step_heads
 
         # Frozen DP modules (weights from the DP checkpoint, see from_dp_checkpoint)
         self.encoder = Diffusion_Planner_Encoder(config)
@@ -140,7 +160,13 @@ class Verifier(nn.Module):
         else:
             # Per step: a failure logit per any-step metric, then a speed-limit compliance logit. At logit 0 on
             # every step a candidate starts at failure logit log(41), P(pass) ~ 0.98 (see _timestep_forward)
-            self.step_head = nn.Linear(dim, len(ANY_STEP) + 1)
+            if step_heads == "shared":
+                self.step_head = nn.Linear(dim, len(ANY_STEP) + 1)
+            else:
+                self.agent_step_head = Mlp(in_features=dim, hidden_features=dim, out_features=len(AGENT_STEP_COLUMNS),
+                                           act_layer=nn.GELU)
+                self.road_step_head = Mlp(in_features=dim, hidden_features=dim, out_features=len(ROAD_STEP_COLUMNS),
+                                          act_layer=nn.GELU)
             self.comfort_query = nn.Parameter(torch.randn(1, 1, dim) * 0.02)
             self.comfort_pool = nn.MultiheadAttention(dim, num_heads, dropout=dropout, batch_first=True)
             self.comfort_head = nn.Linear(dim, 1)
@@ -218,6 +244,16 @@ class Verifier(nn.Module):
             tokens = tokens + pooled.view(B, K, T, -1)
         return tokens
 
+    def _step_logits(self, x: torch.Tensor) -> torch.Tensor:
+        """Per-step logits [..., len(ANY_STEP) + 1] from step vectors [..., D], columns collision, drivable,
+        direction, ttc (failure logits), speed limit (compliance logit)."""
+        if self.step_heads == "shared":
+            return self.step_head(x)
+        step = x.new_zeros(*x.shape[:-1], len(ANY_STEP) + 1)
+        step[..., list(AGENT_STEP_COLUMNS)] = self.agent_step_head(x)
+        step[..., list(ROAD_STEP_COLUMNS)] = self.road_step_head(x)
+        return step
+
     def _timestep_forward(self, memory: torch.Tensor, mask: torch.Tensor, candidates: torch.Tensor,
                           inputs: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
         """The timestep arch (see the module docstring): logits [B, K, len(METRICS)], aux {"progress_raw": [B, K]}."""
@@ -228,11 +264,13 @@ class Verifier(nn.Module):
             x = layer(x, memory, memory_key_padding_mask=mask)
         x = self.norm(x)
 
-        step = self.step_head(x)                                           # [B * K, H + 1, len(ANY_STEP) + 1]
+        step = self._step_logits(x)                                        # [B * K, H + 1, len(ANY_STEP) + 1]
         # Any-step metrics: the candidate fails with logit logsumexp_t(l_t), a smooth max over its states (one
         # failing state suffices; the softmax-weighted gradient reaches every step). Pass logit = its negation
-        any_step = -torch.logsumexp(step[..., :len(ANY_STEP)], dim=1)     # [B * K, len(ANY_STEP)]
-        speed = torch.logit(torch.sigmoid(step[..., -1]).mean(dim=1), eps=PROB_EPS)
+        tau = self.agg_tau
+        any_step = -tau * torch.logsumexp(step[..., :len(ANY_STEP)] / tau, dim=1)   # [B * K, len(ANY_STEP)]
+        first = 1 if self.speed_skip_current else 0
+        speed = torch.logit(torch.sigmoid(step[:, first:, -1]).mean(dim=1), eps=PROB_EPS)
         pooled, _ = self.comfort_pool(self.comfort_query.expand(len(x), -1, -1), x, x)
         comfort = self.comfort_head(pooled[:, 0])[:, 0]
         raw = F.softplus(self.progress_head(x[:, -1])[:, 0]) * PROGRESS_SCALE

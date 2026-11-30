@@ -1,3 +1,4 @@
+import copy
 import warnings
 from typing import Dict, List
 
@@ -7,10 +8,14 @@ import shapely.creation
 from shapely.geometry import Point
 
 from nuplan.common.actor_state.ego_state import EgoState
+from nuplan.common.actor_state.state_representation import StateSE2
 from nuplan.common.actor_state.tracked_objects import TrackedObject
+from nuplan.common.actor_state.tracked_objects_types import AGENT_TYPES
 from nuplan.common.maps.abstract_map_objects import LaneGraphEdgeMapObject
 from nuplan.common.maps.maps_datatypes import SemanticMapLayer, TrafficLightStatusData
+from nuplan.planning.metrics.utils.collision_utils import CollisionType
 from nuplan.planning.scenario_builder.abstract_scenario import AbstractScenario
+from nuplan.planning.simulation.observation.idm.utils import is_agent_ahead, is_agent_behind
 from nuplan.planning.simulation.observation.observation_type import Observation
 from nuplan.planning.simulation.planner.abstract_planner import PlannerInitialization, PlannerInput
 from nuplan.planning.simulation.trajectory.trajectory_sampling import TrajectorySampling
@@ -24,10 +29,21 @@ from tuplan_garage.planning.simulation.planner.pdm_planner.pdm_closed_planner im
 from tuplan_garage.planning.simulation.planner.pdm_planner.utils.pdm_array_representation import (
     ego_state_to_state_array,
 )
-from tuplan_garage.planning.simulation.planner.pdm_planner.utils.pdm_enums import BBCoordsIndex, StateIndex
+from tuplan_garage.planning.simulation.planner.pdm_planner.scoring.pdm_scorer import (
+    STOPPED_SPEED_THRESHOLD,
+    PDMScorer,
+)
+from tuplan_garage.planning.simulation.planner.pdm_planner.scoring.pdm_scorer_utils import get_collision_type
+from tuplan_garage.planning.simulation.planner.pdm_planner.utils.pdm_enums import (
+    BBCoordsIndex,
+    EgoAreaIndex,
+    MultiMetricIndex,
+    StateIndex,
+    WeightedMetricIndex,
+)
 from tuplan_garage.planning.simulation.planner.pdm_planner.utils.pdm_path import PDMPath
 
-from diffusion_planner.scorer.metrics import speed_limit_compliance
+from diffusion_planner.scorer.metrics import oncoming_run_distance, overspeed, speed_limit_compliance
 
 
 def relative_to_global_poses(ego_state: EgoState, predictions: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
@@ -52,6 +68,200 @@ def relative_to_global_poses(ego_state: EgoState, predictions: npt.NDArray[np.fl
     ], axis=-1)
 
 
+class PerStepPDMScorer(PDMScorer):
+    """
+    PDMScorer that also keeps, per candidate and scored state, the events behind its collision and TTC metrics; PDM
+    keeps only the first failing step (_collision_time_idcs, _ttc_time_idcs). Both methods are copies of tuplan's with
+    the recording added; scores are unchanged. Per-step arrays [K, T], T = num_poses + 1 (the current state first):
+
+        coll_fail   max over the at-fault events at the step of 1 - their score (1 agent, 0.5 static object), else 0
+        contact     a not-at-fault contact at the step (the object is ignored from then on, as PDM does)
+        ttc_fail    PDM's TTC check fails at the step
+        ttc_offset  index into PDM's projections (0, 0.3, 0.6, 0.9 s) of the first that fails at the step, else 4
+    and per candidate: coll_type, the first at-fault object's TrackedObjectType value (-1 none), and coll_xy, its
+    current global centre (NaN none).
+    """
+    TTC_NONE = 4
+
+    def _reset(self, states, *args, **kwargs) -> None:
+        super()._reset(states, *args, **kwargs)
+        K, T = states.shape[:2]
+        self._coll_fail = np.zeros((K, T), dtype=np.float64)
+        self._contact = np.zeros((K, T), dtype=np.bool_)
+        self._ttc_fail = np.zeros((K, T), dtype=np.bool_)
+        self._ttc_offset = np.full((K, T), self.TTC_NONE, dtype=np.int8)
+        self._coll_type = np.full(K, -1, dtype=np.int8)
+        self._coll_xy = np.full((K, 2), np.nan, dtype=np.float64)
+
+    def _calculate_no_at_fault_collision(self) -> None:
+        no_collision_scores = np.ones(self._num_proposals, dtype=np.float64)
+
+        proposal_collided_track_ids = {
+            proposal_idx: copy.deepcopy(self._observation.collided_track_ids)
+            for proposal_idx in range(self._num_proposals)
+        }
+
+        for time_idx in range(self._proposal_sampling.num_poses + 1):
+            ego_polygons = self._ego_polygons[:, time_idx]
+            intersecting = self._observation[time_idx].query(ego_polygons, predicate="intersects")
+
+            if len(intersecting) == 0:
+                continue
+
+            for proposal_idx, geometry_idx in zip(intersecting[0], intersecting[1]):
+                token = self._observation[time_idx].tokens[geometry_idx]
+                if (self._observation.red_light_token in token) or (token in proposal_collided_track_ids[proposal_idx]):
+                    continue
+
+                ego_in_multiple_lanes_or_nondrivable_area = (
+                    self._ego_areas[proposal_idx, time_idx, EgoAreaIndex.MULTIPLE_LANES]
+                    or self._ego_areas[proposal_idx, time_idx, EgoAreaIndex.NON_DRIVABLE_AREA]
+                )
+
+                tracked_object = self._observation.unique_objects[token]
+
+                # classify collision
+                collision_type: CollisionType = get_collision_type(
+                    self._states[proposal_idx, time_idx],
+                    self._ego_polygons[proposal_idx, time_idx],
+                    tracked_object,
+                    self._observation[time_idx][token],
+                )
+                collisions_at_stopped_track_or_active_front: bool = collision_type in [
+                    CollisionType.ACTIVE_FRONT_COLLISION,
+                    CollisionType.STOPPED_TRACK_COLLISION,
+                ]
+                collision_at_lateral: bool = collision_type == CollisionType.ACTIVE_LATERAL_COLLISION
+
+                # 1. at fault collision
+                if collisions_at_stopped_track_or_active_front or (
+                    ego_in_multiple_lanes_or_nondrivable_area and collision_at_lateral
+                ):
+                    no_at_fault_collision_score = (
+                        0.0 if tracked_object.tracked_object_type in AGENT_TYPES else 0.5
+                    )
+                    no_collision_scores[proposal_idx] = np.minimum(
+                        no_collision_scores[proposal_idx], no_at_fault_collision_score
+                    )
+                    self._collision_time_idcs[proposal_idx] = min(time_idx, self._collision_time_idcs[proposal_idx])
+                    # Recording (not in tuplan)
+                    self._coll_fail[proposal_idx, time_idx] = max(
+                        self._coll_fail[proposal_idx, time_idx], 1.0 - no_at_fault_collision_score
+                    )
+                    if self._coll_type[proposal_idx] < 0:
+                        self._coll_type[proposal_idx] = tracked_object.tracked_object_type.value
+                        # Its current position (map 0), to match against DP's input agents, which hold current states
+                        centroid = self._observation[0][token].centroid
+                        self._coll_xy[proposal_idx] = (centroid.x, centroid.y)
+
+                else:  # 2. no at fault collision
+                    proposal_collided_track_ids[proposal_idx].append(token)
+                    self._contact[proposal_idx, time_idx] = True  # recording (not in tuplan)
+
+        self._multi_metrics[MultiMetricIndex.NO_COLLISION] = no_collision_scores
+
+    def _calculate_ttc(self):
+        ttc_scores = np.ones(self._num_proposals, dtype=np.float64)
+        temp_collided_track_ids = {
+            proposal_idx: copy.deepcopy(self._observation.collided_track_ids)
+            for proposal_idx in range(self._num_proposals)
+        }
+
+        # calculate TTC for 1s in the future with less temporal resolution.
+        future_time_idcs = np.arange(0, 10, 3)
+        n_future_steps = len(future_time_idcs)
+
+        # create polygons for each ego position and 1s future projection
+        coords_exterior = self._ego_coords.copy()
+        coords_exterior[:, :, BBCoordsIndex.CENTER, :] = coords_exterior[:, :, BBCoordsIndex.FRONT_LEFT, :]
+        coords_exterior_time_steps = np.repeat(coords_exterior[:, :, None], n_future_steps, axis=2)
+
+        speeds = np.hypot(
+            self._states[..., StateIndex.VELOCITY_X],
+            self._states[..., StateIndex.VELOCITY_Y],
+        )
+
+        dxy_per_s = np.stack(
+            [
+                np.cos(self._states[..., StateIndex.HEADING]) * speeds,
+                np.sin(self._states[..., StateIndex.HEADING]) * speeds,
+            ],
+            axis=-1,
+        )
+
+        for idx, future_time_idx in enumerate(future_time_idcs):
+            delta_t = float(future_time_idx) * self._proposal_sampling.interval_length
+            coords_exterior_time_steps[:, :, idx] = (
+                coords_exterior_time_steps[:, :, idx] + dxy_per_s[:, :, None] * delta_t
+            )
+
+        polygons = shapely.creation.polygons(coords_exterior_time_steps)
+
+        # check collision for each proposal and projection
+        for time_idx in range(self._proposal_sampling.num_poses + 1):
+            for step_idx, future_time_idx in enumerate(future_time_idcs):
+                current_time_idx = time_idx + future_time_idx
+                polygons_at_time_step = polygons[:, time_idx, step_idx]
+                intersecting = self._observation[current_time_idx].query(polygons_at_time_step, predicate="intersects")
+
+                if len(intersecting) == 0:
+                    continue
+
+                for proposal_idx, geometry_idx in zip(intersecting[0], intersecting[1]):
+                    token = self._observation[current_time_idx].tokens[geometry_idx]
+                    if (
+                        (self._observation.red_light_token in token)
+                        or (token in temp_collided_track_ids[proposal_idx])
+                        or (speeds[proposal_idx, time_idx] < STOPPED_SPEED_THRESHOLD)
+                    ):
+                        continue
+
+                    ego_in_multiple_lanes_or_nondrivable_area = (
+                        self._ego_areas[proposal_idx, time_idx, EgoAreaIndex.MULTIPLE_LANES]
+                        or self._ego_areas[proposal_idx, time_idx, EgoAreaIndex.NON_DRIVABLE_AREA]
+                    )
+                    ego_rear_axle: StateSE2 = StateSE2(*self._states[proposal_idx, time_idx, StateIndex.STATE_SE2])
+
+                    centroid = self._observation[current_time_idx][token].centroid
+                    track_heading = self._observation.unique_objects[token].box.center.heading
+                    track_state = StateSE2(centroid.x, centroid.y, track_heading)
+                    if is_agent_ahead(ego_rear_axle, track_state) or (
+                        (
+                            ego_in_multiple_lanes_or_nondrivable_area
+                            or self._map_api.is_in_layer(ego_rear_axle, layer=SemanticMapLayer.INTERSECTION)
+                        )
+                        and not is_agent_behind(ego_rear_axle, track_state)
+                    ):
+                        ttc_scores[proposal_idx] = np.minimum(ttc_scores[proposal_idx], 0.0)
+                        self._ttc_time_idcs[proposal_idx] = min(time_idx, self._ttc_time_idcs[proposal_idx])
+                        # Recording (not in tuplan); step_idx rises in the inner loop, so the first hit is the lowest
+                        self._ttc_fail[proposal_idx, time_idx] = True
+                        self._ttc_offset[proposal_idx, time_idx] = min(
+                            step_idx, self._ttc_offset[proposal_idx, time_idx]
+                        )
+                    else:
+                        temp_collided_track_ids[proposal_idx].append(token)
+
+        self._weighted_metrics[WeightedMetricIndex.TTC] = ttc_scores
+
+    def per_step(self) -> Dict[str, np.ndarray]:
+        """The recorded arrays of the last score_proposals call plus the per-step map areas (see the class docstring)."""
+        centers = self._ego_coords[:, :, BBCoordsIndex.CENTER]
+        oncoming = self._ego_areas[:, :, EgoAreaIndex.ONCOMING_TRAFFIC]
+        return {
+            "coll_fail": self._coll_fail.copy(),
+            "contact": self._contact.copy(),
+            "offroad": self._ego_areas[:, :, EgoAreaIndex.NON_DRIVABLE_AREA].copy(),
+            "multiple_lanes": self._ego_areas[:, :, EgoAreaIndex.MULTIPLE_LANES].copy(),
+            "oncoming": oncoming.copy(),
+            "oncoming_run": oncoming_run_distance(centers, oncoming),
+            "ttc_fail": self._ttc_fail.copy(),
+            "ttc_offset": self._ttc_offset.copy(),
+            "coll_type": self._coll_type.copy(),
+            "coll_xy": self._coll_xy.copy(),
+        }
+
+
 class PDMCandidateScorer(PDMClosedPlanner):
     """
     PDM-Closed's map handling, constant-velocity forecasts, LQR simulation and scoring, applied to externally
@@ -59,7 +269,9 @@ class PDMCandidateScorer(PDMClosedPlanner):
     and _get_closed_loop_trajectory with steps 3 (generate) and 6 (brake / extend) replaced.
     """
 
-    def __init__(self, map_radius: float = 50.0, proposal_poses: int = 40, interval_length: float = 0.1):
+    def __init__(self, map_radius: float = 50.0, proposal_poses: int = 40, interval_length: float = 0.1,
+                 per_step: bool = False):
+        """per_step: score with PerStepPDMScorer (same scores, plus per_step()); off in closed loop by default."""
         # Same sampling as tuplan's pdm_closed_planner.yaml; PDM's proposal generator is never used
         super().__init__(
             trajectory_sampling=TrajectorySampling(num_poses=80, interval_length=interval_length),
@@ -68,6 +280,8 @@ class PDMCandidateScorer(PDMClosedPlanner):
             lateral_offsets=None,
             map_radius=map_radius,
         )
+        if per_step:
+            self._scorer = PerStepPDMScorer(self._proposal_sampling)
         self._speed_limits: Dict[str, float] = {}
 
     @property
@@ -171,6 +385,23 @@ class PDMCandidateScorer(PDMClosedPlanner):
         Returns:
             scores: [K] in [0, 1]
         """
+        return speed_limit_compliance(*self._speeds_and_limits())
+
+    def per_step(self) -> Dict[str, np.ndarray]:
+        """
+        Per-step labels of the last score() call (needs per_step=True): PerStepPDMScorer.per_step() plus overspeed
+        [K, H + 1] m/s (0 at the current state, which the speed-limit metric does not score). Reduced with
+        metrics.reduce_per_step they reproduce columns metrics.COMPARED of from_pdm(last_metrics(),
+        speed_limit_compliance()).
+        """
+        assert isinstance(self._scorer, PerStepPDMScorer), "per_step() needs PDMCandidateScorer(per_step=True)"
+        out = self._scorer.per_step()
+        future = overspeed(*self._speeds_and_limits())
+        out["overspeed"] = np.concatenate([np.zeros((len(future), 1)), future], axis=1)
+        return out
+
+    def _speeds_and_limits(self):
+        """[K, H] speed [m/s] and speed limit [m/s] (NaN: none) at the future scored states of the last score()."""
         states = self._scorer._states[:, 1:]                                  # [K, H, StateIndex.size()], future only
         centers = self._scorer._ego_coords[:, 1:, BBCoordsIndex.CENTER]       # [K, H, 2]
         speeds = np.hypot(states[..., StateIndex.VELOCITY_X], states[..., StateIndex.VELOCITY_Y])
@@ -184,7 +415,7 @@ class PDMCandidateScorer(PDMClosedPlanner):
                 warnings.simplefilter("ignore", RuntimeWarning) # all-NaN columns: points outside every lane
                 point_limits = np.nanmax(np.where(inside, limits[:, None], np.nan), axis=0).reshape(speeds.shape)
 
-        return speed_limit_compliance(speeds, point_limits)
+        return speeds, point_limits
 
     def _speed_limit(self, token: str) -> float:
         """Speed limit [m/s] of a drivable-area map object, NaN if it has none (carparks, missing map data)."""

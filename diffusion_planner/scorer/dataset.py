@@ -67,11 +67,20 @@ class LabelDataset(Dataset):
         progress_cv:     [K] the same for metrics_cv
     """
 
-    def __init__(self, files: Sequence[Path], sidecar: Optional[Path] = None):
-        """sidecar: dir from scripts/make_epcv_sidecar.py (same layout as the labels); adds ego_speed [] (the
-        simulated ego's speed, m/s) and progress_route [K] (computed progress along the route, m) to every item."""
+    def __init__(self, files: Sequence[Path], sidecar=None):
+        """
+        sidecar: one dir or a list of dirs in the labels' layout, each adding every array of its file to the item:
+            scripts/make_epcv_sidecar.py: ego_speed [] (the simulated ego's speed, m/s) and progress_route [K]
+                                          (computed progress along the route, m)
+            scripts/make_step_sidecar.py: the per-step labels ([K, 41] arrays, match, ...; see that script)
+        Floating arrays load as float32, the rest keep their dtype.
+        """
         self.files = [Path(f) for f in files]
-        self.sidecar = Path(sidecar).expanduser() if sidecar is not None else None
+        if sidecar is None:
+            sidecar = []
+        elif isinstance(sidecar, (str, Path)):
+            sidecar = [sidecar]
+        self.sidecars = [Path(s).expanduser() for s in sidecar]
 
     def __len__(self) -> int:
         return len(self.files)
@@ -89,8 +98,12 @@ class LabelDataset(Dataset):
         }
 
     def _sidecar(self, path: Path) -> Dict[str, torch.Tensor]:
-        if self.sidecar is None:
-            return {}
-        z = np.load(self.sidecar / path.parent.name / path.name)
-        return {"ego_speed": torch.tensor(float(z["ego_speed"])),
-                "progress_route": torch.from_numpy(z["progress_route"]).float()}
+        item = {}
+        for side in self.sidecars:
+            with np.load(side / path.parent.name / path.name) as z:
+                for k in z.files:
+                    a = np.asarray(z[k])
+                    # ascontiguousarray would turn a 0-d array (ego_speed, match) into shape (1,)
+                    t = torch.from_numpy(np.ascontiguousarray(a) if a.ndim else a.copy())
+                    item[k] = t.float() if np.issubdtype(a.dtype, np.floating) else t
+        return item

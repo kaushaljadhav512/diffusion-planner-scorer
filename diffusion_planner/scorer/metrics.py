@@ -128,5 +128,64 @@ def speed_limit_compliance(speeds: np.ndarray, limits: np.ndarray) -> np.ndarray
     Returns:
         scores: [K] in [0, 1]
     """
-    overspeed = np.where(np.isnan(limits), 0.0, np.maximum(speeds - np.nan_to_num(limits), 0.0))
-    return np.maximum(0.0, 1.0 - overspeed.mean(axis=-1) / MAX_OVERSPEED)
+    return np.maximum(0.0, 1.0 - overspeed(speeds, limits).mean(axis=-1) / MAX_OVERSPEED)
+
+
+def overspeed(speeds: np.ndarray, limits: np.ndarray) -> np.ndarray:
+    """[K, T] overspeed [m/s], max(0, speed - limit), 0 where there is no limit (NaN), as speed_limit_compliance."""
+    return np.where(np.isnan(limits), 0.0, np.maximum(speeds - np.nan_to_num(limits), 0.0))
+
+
+# Per-step labels (PerStepPDMScorer, scripts/make_step_sidecar.py): [K, T] arrays over PDM's scored states (T = 41,
+# the current state then the 40 LQR-tracked poses). PDM's driving-direction thresholds on the distance driven in one
+# contiguous stretch of oncoming traffic [m]: below COMPLIANCE scores 1, below VIOLATION 0.5, else 0.
+DIRECTION_COMPLIANCE_THRESHOLD = 2.0
+DIRECTION_VIOLATION_THRESHOLD = 6.0
+COMPARED = [0, 1, 2, 4, 5]  # metrics the per-step labels reproduce (progress and comfort are not per step)
+
+
+def oncoming_run_distance(centers: np.ndarray, oncoming: np.ndarray) -> np.ndarray:
+    """
+    Distance driven so far in the current contiguous stretch of oncoming traffic, per step. Its max over the steps is
+    PDM's max_oncoming_traffic_progress (PDMScorer._calculate_driving_direction_compliance).
+
+    Args:
+        centers: [K, T, 2] ego centre per step
+        oncoming: [K, T] bool, ego's centre outside every on-route drivable polygon (EgoAreaIndex.ONCOMING_TRAFFIC)
+
+    Returns:
+        run: [K, T] metres, 0 outside oncoming traffic
+    """
+    step = np.zeros(oncoming.shape, dtype=np.float64)
+    step[:, 1:] = np.linalg.norm(np.diff(centers, axis=1), axis=-1)
+    step[~oncoming] = 0.0
+    run = np.zeros_like(step)
+    run[:, 0] = step[:, 0]
+    for t in range(1, step.shape[1]):
+        # PDM splits wherever the mask changes; a run that continues keeps its sum
+        run[:, t] = np.where(oncoming[:, t], np.where(oncoming[:, t - 1], run[:, t - 1], 0.0) + step[:, t], 0.0)
+    return run
+
+
+def reduce_per_step(per_step: Dict[str, np.ndarray]) -> np.ndarray:
+    """
+    The per-candidate metrics the per-step labels imply, PDM's way. Progress and comfort are NaN.
+
+    Args:
+        per_step: PDMCandidateScorer.per_step() arrays: coll_fail [K, T] (0, 0.5 static object, 1 agent), offroad,
+                  oncoming_run [K, T] m, ttc_fail [K, T], overspeed [K, T] m/s (step 0 is the current state, unscored)
+
+    Returns:
+        metrics: [K, 7] in this module's order
+    """
+    K = per_step["coll_fail"].shape[0]
+    run = per_step["oncoming_run"].max(axis=-1)
+    direction = np.where(run < DIRECTION_COMPLIANCE_THRESHOLD, 1.0,
+                         np.where(run < DIRECTION_VIOLATION_THRESHOLD, 0.5, 0.0))
+    metrics = np.full((K, len(METRICS)), np.nan)
+    metrics[:, 0] = 1.0 - per_step["coll_fail"].max(axis=-1)
+    metrics[:, 1] = 1.0 - per_step["offroad"].any(axis=-1)
+    metrics[:, 2] = direction
+    metrics[:, 4] = 1.0 - per_step["ttc_fail"].any(axis=-1)
+    metrics[:, 5] = np.maximum(0.0, 1.0 - per_step["overspeed"][:, 1:].mean(axis=-1) / MAX_OVERSPEED)
+    return metrics
