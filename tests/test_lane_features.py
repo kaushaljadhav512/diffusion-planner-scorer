@@ -219,6 +219,8 @@ def test_raster_matches_exact_features():
     # Route membership agrees except right at the route's edge
     disagree = raster[..., 5] != exact[..., 5]
     assert (exact[..., 6][disagree].abs() * 5.0 < 0.15).all()
+    # Lane count: the same, except for corners within a node of a boundary
+    assert (raster[..., 4] == exact[..., 4]).float().mean() > 0.97
     assert torch.equal(raster[..., 7:], exact[..., 7:])
 
 

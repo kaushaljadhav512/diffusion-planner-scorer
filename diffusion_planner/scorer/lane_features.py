@@ -24,10 +24,10 @@ scalars [B, K, T, STEP_LANE_SCALARS] ("scalars" and "segments")
 raster ("raster" mode, speed experiment 2c): the same 14 scalars, but 0-6 are read from per-scene rasters instead of
 the exact polygon tests. Each scene gets a grid over the bounding box of all its candidates' corners (plus
 RASTER_MARGIN), at RASTER_RES metres (coarser if the box would exceed RASTER_MAX_CELLS). Each grid node stores the
-exact signed distance to the lane polygons (as 0-3, clipped at LANE_CLIP), the number of lane polygons holding it and
-the signed distance to the route-lane polygons (clipped at ROUTE_CLIP). Corners and centres sample the distances
-bilinearly (about +-0.1 m at 0.2 m cells) and the count at the nearest node. Feature 4 becomes the largest count over
-the four corners (the exact version counts lanes holding any corner), and 5 is "route distance < 0". Lanes farther
+exact signed distance to the lane polygons (as 0-3, clipped at LANE_CLIP), which lane polygons hold it, and the
+signed distance to the route-lane polygons (clipped at ROUTE_CLIP). Corners and centres sample the distances
+bilinearly (about +-0.1 m at 0.2 m cells); feature 4 counts the lanes holding the nearest node of any corner, and 5 is
+"route distance < 0". Lanes farther
 than the clip distance from the box are skipped, which changes nothing after clipping. The grid's cost depends on the
 box, not on K. 7-13 are computed exactly as above.
 
@@ -124,20 +124,20 @@ def _prune_polygons(polygons: torch.Tensor, valid: torch.Tensor, lo: torch.Tenso
     polygons [b, L, V, 2], valid [b, L] -> [b, L', V, 2], [b, L'] with L' the largest kept count (at least 1)."""
     keep = valid & (polygons.amin(2) <= hi[:, None] + reach).all(-1) & (polygons.amax(2) >= lo[:, None] - reach).all(-1)
     n = max(int(keep.sum(1).max()), 1)
-    order = keep.float().argsort(1, descending=True, stable=True)[:, :n]
+    order = keep.float().argsort(dim=1, descending=True, stable=True)[:, :n]
     V = polygons.shape[2]
     return polygons.gather(1, order[..., None, None].expand(-1, -1, V, 2)), keep.gather(1, order)
 
 
 def _signed_field(points: torch.Tensor, polygons: torch.Tensor, valid: torch.Tensor, clip: float):
-    """points [b, Q, 2] -> signed distance to the union of the polygons [b, Q] (clipped at +-clip) and the number of
-    polygons holding each point [b, Q], RASTER_CELL_CHUNK points at a time."""
-    signed, count = [], []
+    """points [b, Q, 2] -> signed distance to the union of the polygons [b, Q] (clipped at +-clip) and which polygons
+    hold each point [b, L, Q] (bool), RASTER_CELL_CHUNK points at a time."""
+    signed, holds = [], []
     for q in range(0, points.shape[1], RASTER_CELL_CHUNK):
         inside, edge = _inside_and_edge(points[:, q:q + RASTER_CELL_CHUNK], polygons, valid)
         signed.append(_signed_to_union(inside, edge).clamp(-clip, clip))
-        count.append(inside.sum(1).float())
-    return torch.cat(signed, 1), torch.cat(count, 1)
+        holds.append(inside)
+    return torch.cat(signed, 1), torch.cat(holds, 2)
 
 
 def raster_fields(corners: torch.Tensor, centre: torch.Tensor, polygons: torch.Tensor, valid: torch.Tensor,
@@ -150,7 +150,8 @@ def raster_fields(corners: torch.Tensor, centre: torch.Tensor, polygons: torch.T
         polygons [b, L, V, 2], valid [b, L]: lane polygons; route_polygons [b, R, V, 2], route_valid [b, R]
 
     Returns:
-        field [b, 3, H, W]: lane signed distance [m], lane count, route signed distance [m] at the nodes
+        field [b, 2, H, W]: lane signed distance [m] and route signed distance [m] at the nodes
+        holds [b, L', H * W]: which (kept) lane polygons hold each node
         lo [b, 2]: position of node (0, 0) [m]; res [b]: node spacing [m]
     """
     b = corners.shape[0]
@@ -168,11 +169,18 @@ def raster_fields(corners: torch.Tensor, centre: torch.Tensor, polygons: torch.T
     nodes = nodes.reshape(b, H * W, 2)
 
     lane_poly, lane_ok = _prune_polygons(polygons, valid, lo, hi, LANE_CLIP)
-    lane_signed, lane_count = _signed_field(nodes, lane_poly, lane_ok, LANE_CLIP)
+    lane_signed, holds = _signed_field(nodes, lane_poly, lane_ok, LANE_CLIP)
     route_poly, route_ok = _prune_polygons(route_polygons, route_valid, lo, hi, ROUTE_CLIP)
     route_signed, _ = _signed_field(nodes, route_poly, route_ok, ROUTE_CLIP)
-    field = torch.stack([lane_signed, lane_count, route_signed], dim=1).view(b, 3, H, W)
-    return field, lo, res
+    field = torch.stack([lane_signed, route_signed], dim=1).view(b, 2, H, W)
+    return field, holds, lo, res
+
+
+def nearest_node(field: torch.Tensor, lo: torch.Tensor, res: torch.Tensor, points: torch.Tensor) -> torch.Tensor:
+    """Flat index into H * W of the node nearest each point: points [b, Q, 2] -> [b, Q]."""
+    H, W = field.shape[-2:]
+    ij = ((points - lo[:, None]) / res[:, None, None]).round().long()
+    return ij[..., 1].clamp(0, H - 1) * W + ij[..., 0].clamp(0, W - 1)
 
 
 def sample_field(field: torch.Tensor, lo: torch.Tensor, res: torch.Tensor, points: torch.Tensor,
@@ -246,13 +254,14 @@ def step_lane_features(inputs: Dict[str, torch.Tensor], candidates: torch.Tensor
 
         if raster:
             # Corners and centre sampled from the scene's rasters
-            field, lo, res = raster_fields(corners[sl], c, polygons[sl], ok, route_polygons[sl], route_valid[sl])
+            field, holds, lo, res = raster_fields(corners[sl], c, polygons[sl], ok, route_polygons[sl], route_valid[sl])
             pts = corners[sl].reshape(b, P * 4, 2)
             signed = sample_field(field[:, 0:1], lo, res, pts)[:, 0].view(b, P, 4)
-            count = sample_field(field[:, 1:2], lo, res, pts, mode="nearest")[:, 0].view(b, P, 4)
-            route_signed = sample_field(field[:, 2:3], lo, res, c)[:, 0]
+            route_signed = sample_field(field[:, 1:2], lo, res, c)[:, 0]
+            node = nearest_node(field, lo, res, pts)                                 # [b, P * 4]
+            held = holds.gather(2, node[:, None].expand(-1, holds.shape[1], -1))     # [b, L', P * 4]
             scalars[sl, :, 0:4] = (signed / 2.0).clamp(-2.0, 2.0)
-            scalars[sl, :, 4] = count.amax(-1) / 3.0
+            scalars[sl, :, 4] = held.view(b, -1, P, 4).any(-1).sum(1).float() / 3.0
             scalars[sl, :, 5] = (route_signed < 0).float()
             scalars[sl, :, 6] = (route_signed / 5.0).clamp(-2.0, 2.0)
         else:
