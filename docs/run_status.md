@@ -192,7 +192,7 @@ direction 1.
   and are not comparable: GPU work (the verifiers) queues behind other workers, PDM's CPU work mostly does not, so
   they showed S1-EP at 42.6 ms against `pdm_sl`'s 43.9.
 
-## Speed experiment 5: `ps_safety` without lane features (2026-11-30, in progress)
+## Speed experiment 5: `ps_safety` without lane features (2026-11-30)
 
 The `ps_safety` recipe with `--step-lane scalars` removed (no per-step lane features; otherwise identical, seed 0).
 Checkpoint, metrics, per-epoch log and training log in `results/verifier/ps_safety_nolane/`. Training took 50 min on
@@ -204,8 +204,21 @@ aegis (about 1.7 min per epoch, against about 3.9 for `ps_safety`).
 | `ps_safety_nolane` | 16 | 0.0230 | 0.784 / 0.786 | 0.509 | 0.942 / 0.868 |
 
 Without lane features the verifier cannot rank candidates by drivable area (0.51, chance); regret is 0.0038 worse.
-Closed loop (Test14-hard-100, NR, seed 0) and a clean selection timing are next; offline metrics have misranked
-closed loop before, so no conclusion yet.
+
+Closed loop, Test14-hard-100, NR, K = 16, noise 1.5, seed 0 (`verifier_ep_cv`, `VERIFIER_RAW=computed`), and clean
+selection timing (single worker, idle GPU, 10 scenarios, median over scenarios of each scenario's median;
+`results/runtime_speed_exp5_2c.csv`):
+
+| Selector | CLS (seed 0) | Collision-free | TTC | Drivable | Select ms, K = 16 | Select ms, K = 64 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ps_safety` | **79.64** (3 seeds 77.45 ± 1.96) | 90.0 | 81.0 | 96.0 | 7.76 | 16.82 |
+| `ps_safety_nolane` | 75.92 | 86.0 | 77.0 | 95.0 | **5.09** | **5.58** |
+| w6 (no lanes, PDM progress; 3 seeds) | 75.52 ± 2.25 | | | | 4.2 | |
+
+Dropping the lane features saves 2.7 ms per step at K = 16 and 11.2 at K = 64, and costs 3.7 CLS against `ps_safety`'s
+seed 0 (1.5 against its 3-seed mean). It scores below vanilla DP (77.43) and about where w6 did, so the lane features
+are worth their cost; the signed-distance raster (speed experiment 2c, branch `raster-lane-features`, 78.21 at 7.35 /
+10.15 ms) keeps most of the score. Closed without seeds 1 and 2.
 
 ## Earlier checks: learning curve and reactive agreement (2026-11-11)
 
