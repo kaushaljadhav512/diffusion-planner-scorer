@@ -12,7 +12,7 @@ The plan is two experiments and two stretch experiments. Nothing else is planned
 
 | # | Direction | Kind | Status |
 | --- | --- | --- | --- |
-| 1 | Speed optimization | main | in progress: experiments 1, 2a and 4 implemented on branch `speed-experiments` (PR #2), not merged |
+| 1 | Speed optimization | main | in progress: experiments 1, 2a and 4 implemented on branch `speed-experiments` (PR #2), not merged; experiment 5 (no lane features) closed: 75.92 CLS at 5.1 ms (`speed-exp5-nolane`); 2c (raster) 78.21 CLS at 7.35 / 10.15 ms, seeds 1-2 running (`raster-lane-features`) |
 | 2 | K ablation (number of candidates) | main | step 2 done for `first` and `pdm_sl` on branch `k-ablation` (PR #1, not merged); `ps_safety` at other K next |
 | 3 | Lane tokens in cross-attention | stretch | attention diagnostic done; retraining ablation not started |
 | 4 | Per-step agent scalars | stretch | designed, not started |

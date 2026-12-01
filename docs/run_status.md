@@ -192,7 +192,7 @@ direction 1.
   and are not comparable: GPU work (the verifiers) queues behind other workers, PDM's CPU work mostly does not, so
   they showed S1-EP at 42.6 ms against `pdm_sl`'s 43.9.
 
-## Speed experiment 5: `ps_safety` without lane features (2026-11-30)
+## Speed experiment 5: `ps_safety` without lane features (2026-11-30, closed)
 
 The `ps_safety` recipe with `--step-lane scalars` removed (no per-step lane features; otherwise identical, seed 0).
 Checkpoint, metrics, per-epoch log and training log in `results/verifier/ps_safety_nolane/`. Training took 50 min on
@@ -218,7 +218,7 @@ selection timing (single worker, idle GPU, 10 scenarios, median over scenarios o
 Dropping the lane features saves 2.7 ms per step at K = 16 and 11.2 at K = 64, and costs 3.7 CLS against `ps_safety`'s
 seed 0 (1.5 against its 3-seed mean). It scores below vanilla DP (77.43) and about where w6 did, so the lane features
 are worth their cost; the signed-distance raster (speed experiment 2c, branch `raster-lane-features`, 78.21 at 7.35 /
-10.15 ms) keeps most of the score. Recommendation: close it without seeds 1 and 2.
+10.15 ms) keeps most of the score. Closed on 2026-12-01 without seeds 1 and 2.
 
 ## Earlier checks: learning curve and reactive agreement (2026-11-11)
 
