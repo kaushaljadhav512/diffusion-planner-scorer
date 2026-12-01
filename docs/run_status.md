@@ -192,6 +192,30 @@ direction 1.
   and are not comparable: GPU work (the verifiers) queues behind other workers, PDM's CPU work mostly does not, so
   they showed S1-EP at 42.6 ms against `pdm_sl`'s 43.9.
 
+## Speed experiment 2c: signed-distance raster lane features (2026-11-30, in progress)
+
+`--step-lane raster` (`diffusion_planner/scorer/lane_features.py`): the 14 per-step lane scalars, with the corner and
+route signed distances (0-3, 6), on-route flag (5) and lane count (4) read from per-scene rasters at 0.2 m over the
+candidates' bounding box instead of exact polygon tests; 7-13 unchanged. Accuracy and feature timing on 100 validation
+scenes, one scene at a time, idle RTX 5080 (`scripts/bench_raster.py`, `results/raster_bench.json`):
+
+| K | Lane features, exact | Raster | Corner error p99 / max [m] | Route error max [m] | Lane count agrees |
+| --- | --- | --- | --- | --- | --- |
+| 16 | 2.95 ms | **2.21 ms** | 0.061 / 0.101 | 0.100 | 97.7% |
+| 64 | 11.17 ms | **4.74 ms** | 0.070 / 0.109 | 0.100 | 96.1% |
+
+Retrained with the `ps_safety` recipe and `--step-lane raster` (seed 0; checkpoint and logs in
+`results/verifier/ps_safety_raster/`). Training is slower (about 5.5 min per epoch against 3.9: a raster per scene in
+every batch), inference faster.
+
+| Seed 0, validation (best epoch) | Best epoch | Regret | Collision / TTC pair acc | Drivable pair acc | Step collision / drivable AUROC |
+| --- | --- | --- | --- | --- | --- |
+| `ps_safety` (exact lane features) | 20 | **0.0192** | **0.804** / **0.792** | 0.630 | 0.957 / 0.884 |
+| `ps_safety_raster` | 20 | 0.0198 | 0.756 / 0.780 | **0.642** | 0.962 / 0.884 |
+
+Close to `ps_safety` offline except collision pair accuracy, which varies 0.73-0.82 across `ps_safety`'s own seeds.
+Closed loop (Test14-hard-100, NR, seed 0) and a clean closed-loop timing are next.
+
 ## Earlier checks: learning curve and reactive agreement (2026-11-11)
 
 Two week-3 checks whose code stays on branches `learning-curve` and `reactive-agreement` (not merged); their results

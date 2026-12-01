@@ -41,3 +41,11 @@ equal to its training seed (CLS):
 
 Seed 0 is the best non-reactive, seed 2 the best reactive. Because training seed and sampling seed move together,
 these per-seed gaps mix checkpoint quality with sampling luck.
+
+## `ps_safety_raster` (speed experiment 2c, 2026-11-30)
+
+The `ps_safety` command above with `--step-lane raster` instead of `scalars` (lane distances from per-scene
+signed-distance rasters), seed 0. Best epoch 20 of 30: validation regret 0.0198, collision / TTC pair acc 0.756 /
+0.780, drivable pair acc 0.642. SHA-256 of `best.pt`: `9b29550b5660553890d3e72ad775fe6c5f40cfe5030efa11e5f42db17dd25155`.
+`train.log` is the queue log (the feature benchmark ran before it in a first attempt; its output is
+`results/raster_bench.json`). Results: `docs/run_status.md`, "Speed experiment 2c".
