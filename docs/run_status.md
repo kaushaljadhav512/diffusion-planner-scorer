@@ -192,6 +192,46 @@ direction 1.
   and are not comparable: GPU work (the verifiers) queues behind other workers, PDM's CPU work mostly does not, so
   they showed S1-EP at 42.6 ms against `pdm_sl`'s 43.9.
 
+## Earlier checks: learning curve and reactive agreement (2026-11-11)
+
+Two week-3 checks whose code stays on branches `learning-curve` and `reactive-agreement` (not merged); their results
+are in `results/`.
+
+**Learning curve.** The week-3 verifier (before the per-step architecture, oracle labels) trained on 10 / 25 / 50 /
+100% of the 1,793 training scenarios, 3 seeds each, with the same number of gradient steps (20 epochs of the full
+data), evaluated on the same 5,970 validation samples (`results/verifier/learning_curve.csv`,
+`scripts/run_learning_curve.sh`):
+
+| Training scenarios | 179 (10%) | 448 (25%) | 896 (50%) | 1,793 (100%) |
+| --- | --- | --- | --- | --- |
+| Validation regret (mean ± sd) | 0.0375 ± 0.0006 | 0.0357 ± 0.0021 | 0.0362 ± 0.0008 | 0.0354 ± 0.0001 |
+| Top-1 | 0.811 | 0.826 | 0.835 | 0.849 |
+
+PDM+SL's regret on the same samples is 0.0114, random 0.0566. Regret is flat from 25% on, so more labels of the same
+kind would not have closed the gap to PDM+SL; the gains since came from the architecture (per-step tokens, lane
+values), the progress target and per-step labels instead.
+
+**Reactive agreement.** In reactive simulation, is PDM+SL's pick (constant-velocity forecasts) still the best
+candidate when candidates are scored against reactive IDM agents that respond to each plan? 100 training scenarios
+(`train-agree-100`), K = 16, noise 1.5, PDM+SL driving, scored every 2 s: 526 steps
+(`results/agreement_train-agree-100.md`, `.txt`, `.csv`):
+
+| Pick, scored against reactive agents | Among the best | 95% CI (by scenario) | Regret |
+| --- | --- | --- | --- |
+| PDM+SL (constant velocity) | 93.7% | 90.9–96.2% | 0.0083 |
+| Logged agent futures | 83.8% | 78.4–89.2% | 0.0169 |
+| First sample | 21.9% | 17.0–27.2% | 0.0522 |
+| Random | 21.2% | | 0.0554 |
+
+- Constant velocity is a good stand-in for reactive agents: PDM+SL's agreement with reactive scoring (93.7%) matches
+  its agreement with logged-future scoring (91.3% on the same states). Logged futures are a worse model of reactive
+  traffic (twice the regret), which is why the verifier trains on the constant-velocity labels (`metrics_cv`).
+- So labels from reactive rollouts would add little, which supports reading `ps_safety`'s reactive gap (see
+  "Scale-out") as distribution shift in the states it visits, not a wrong agent model in its labels.
+- PDM+SL's misses concentrate in `changing_lane` (regret 0.035), `traversing_pickup_dropoff` (0.033) and
+  `near_multiple_vehicles` (0.022). The forked reactive agents reproduced the simulation's next step exactly on all
+  526 steps.
+
 ## What we learned (2026-11-25 to 11-30)
 
 1. **Offline regret does not predict closed loop.** S1 halves random's regret offline but keeps only about 14% of
@@ -218,9 +258,11 @@ direction 1.
    steps (τ = 0.2; τ = 1 loses 3.7 CLS) and hurt when applied to all five metrics through one shared output layer.
 9. **Hard-100 can mislead.** On hard-100 `ps_safety` looked level with vanilla DP; on the full Test14-hard it beats it
    by 1.1 and ties `pdm_sl`, with seed spread about a quarter as large. Final numbers use the full split.
-10. **A floor on E does not help** (`pdm_sl_ep_cv` with E ≥ median progress: 78.93 vs 79.17), so a stopped ego is not
+10. **Constant-velocity forecasts stand in well for reactive agents** (PDM+SL's pick is best under reactive IDM scoring
+    on 93.7% of steps, 2026-11-11), and more labels of the same kind stopped helping at 25% of the data.
+11. **A floor on E does not help** (`pdm_sl_ep_cv` with E ≥ median progress: 78.93 vs 79.17), so a stopped ego is not
     what holds route progress back.
-11. **The verifier relies on lane tokens in cross-attention**: layer 1 puts 84% of its attention on them, and hiding
+12. **The verifier relies on lane tokens in cross-attention**: layer 1 puts 84% of its attention on them, and hiding
     them at inference drops collision pair accuracy 0.804 → 0.745 (`scripts/diag/attn_diag.py`,
     `results/diag/attn_diag_ps_safety_seed0.json`). Whether a model trained without them needs them is open.
 
