@@ -17,3 +17,6 @@ urls.txt
 *.pyc
 notes/
 runs/
+
+# one-scenario filters written by scripts/viz/run_demo_sims.sh
+diffusion_planner/config/scenario_filter/demo-*.yaml

@@ -6,6 +6,28 @@ This repository is built on [Diffusion-Planner](https://github.com/ZhengYinan-AI
 
 **Project status:** the final learned selector is `ps_safety`, a per-step transformer verifier that picks among 16 Diffusion Planner samples. On the full Test14-hard it scores 76.26 non-reactive and 69.82 reactive (3 seeds), against 75.16 / 68.73 for vanilla Diffusion Planner, and selects in 7.7 ms per step against 30.6 ms for rule-based PDM selection. Results, plan and docs start at [`docs/run_status.md`](docs/run_status.md).
 
+## Demo
+
+Closed-loop nuPlan simulations on Test14-hard, seed 0. Each GIF runs the same scenario three times, with Diffusion Planner's own plan (vanilla), rule-based PDM+SL selection and our learned selector `ps_safety` picking among the same 16 sampled plans. Blue lines are the 16 candidates (darker = higher score from that selector), pink is the plan executed, and a red ring marks a collision. These are hand-picked scenarios where `ps_safety` beats vanilla on all three seeds; across the whole benchmark, `pdm_sl` still leads with reactive agents (averages above and in [`docs/run_status.md`](docs/run_status.md)).
+
+**Crossing traffic** (non-reactive agents). Vanilla and PDM+SL creep into the turn and are hit from the side by a car crossing at 13.5 m/s; `ps_safety` commits earlier and clears the crossing first.
+
+![Crossing traffic: vanilla DP, PDM+SL and ps_safety](assets/demo/a2fc81fb19985d60.gif)
+
+**Unprotected left turn** (reactive agents). Vanilla and PDM+SL turn at 6–7 m/s into a car merging ahead; `ps_safety` takes the turn without contact.
+
+![Left turn: vanilla DP, PDM+SL and ps_safety](assets/demo/067d36d6568657f4.gif)
+
+**Pedestrian crossing** (reactive agents). PDM+SL hits a crossing pedestrian and vanilla passes 0.15 m from one; `ps_safety` stops and waits.
+
+![Pedestrian crossing: vanilla DP, PDM+SL and ps_safety](assets/demo/d417ec1ee7295c5f.gif)
+
+**Dense lane following** (non-reactive agents). Vanilla slows while straddling two lanes and is struck by a car coming up beside it; PDM+SL and `ps_safety` stay in lane.
+
+![Lane following: vanilla DP, PDM+SL and ps_safety](assets/demo/0d3490827eb45df7.gif)
+
+To regenerate: `bash scripts/viz/run_demo_sims.sh` (12 single-scenario simulations with recording selectors, about 15 min on one GPU), then `python scripts/viz/render_demo.py`.
+
 This document describes how to set up the nuPlan workspace, reproduce the midterm baseline (the released Diffusion Planner checkpoint on Test14-hard with non-reactive (NR) and reactive (R) agents, sections 0–6), and reproduce the final results with the learned selector `ps_safety` (section 7).
 
 ---
@@ -167,6 +189,7 @@ scripts/plot_baseline.py      per-scenario-type CLS figure for the report
 scripts/make_*_sidecar.py     label sidecars for verifier training (see docs/label_report.md)
 scripts/batches/              batch scripts that launched the reported runs
 scripts/diag/                 one-off diagnostics behind the docs (README inside)
+scripts/viz/                  demo videos: recording selectors, demo runs, GIF renderer
 tests/                        pytest suite (pytest tests/)
 docs/                         project docs; start at docs/run_status.md
 results/                      committed result tables; results/verifier/ps_safety/ is the final checkpoint
