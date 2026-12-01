@@ -1,7 +1,12 @@
-# Speed experiment results
+# Speed experiment results: S1-EP (historical)
+
+This document records historical S1-EP measurements. The Experiment 1 result CSV has been removed.
+The other result filenames are being reused for ps_safety experiments, starting with Experiment 2(a);
+files at those paths may therefore contain newer ps_safety measurements. The numbers below describe
+the earlier S1-EP runs. Source names and hashes refer to the historical files, not their replacements.
 
 Updated 2026-11-30. This is the results log for the **Speed experiments** section of
-[future_directions.md](future_directions.md#speed-experiments), separate from that document's other research directions.
+future_directions.md, separate from that document's other research directions.
 
 Experiment 1 passes its cached-scene correctness and timing checks at K = 16. Reusing the sampler's scene encoding
 reduces S1-EP selection latency from **6.7851 to 4.7573 ms**, a **2.0279 ms (29.89%) reduction**, or **1.4263× speedup**,
@@ -37,6 +42,8 @@ p90 in every group. Keep graph replay for repeated inference alongside experimen
 
 ## Experiment status
 
+Historical S1-EP status only. The current ps_safety experiment status is in `docs/speed_experiments_ps_safety.md`.
+
 | Experiment | Status | Recorded result / next measurement |
 | --- | --- | --- |
 | 1. Reuse the sampler's scene encoding | Passed cached-scene probe, 2026-11-30 | K = 16, three S1-EP checkpoints, 50 scenes each; 1.42–1.43× selection speedup and identical picks |
@@ -47,8 +54,8 @@ p90 in every group. Keep graph replay for repeated inference alongside experimen
 | 4. CUDA graphs / network compilation | CUDA graph full benchmark passed, 2026-11-30; retain for repeated inference | 300/300 identical outputs/picks; selection latency 13.91% lower at K = 16 and 3.13% lower at K = 64; startup cost must be amortized |
 | 5. Train w6-EP without lane features | Deferred: needs training data and retraining | Compare closed-loop CLS against S1-EP over three training seeds, as well as runtime |
 
-Future entries should retain their own result files and identify the baseline explicitly: an isolated optimization
-or an additional change on top of previously accepted optimizations. Experiments 2(b), 2(c) and 5 have no
+Each historical entry identifies its baseline: an isolated optimization or an additional change on top
+of previously accepted optimizations. Result filenames may now be reused for ps_safety runs. Experiments 2(b), 2(c) and 5 have no
 completed full benchmark results yet.
 
 ### Retained code and result files
@@ -58,8 +65,8 @@ experiment **3** passed correctness but did not improve selection speed consiste
 benchmark scripts, runtime switches and dedicated tests have been removed. Encoding reuse retains its existing
 default; pruning and CUDA graph replay remain opt-in. This cleanup does not enable graph capture in full simulation.
 
-Keep the full benchmark summaries and available per-scene, preparation and status records, plus the single 2(b)
-failure JSON: **11 files, totaling 141.2 KiB**. Per-scene records support the exact-match checks and timing
+At the time of these S1-EP runs, the benchmark summaries, per-scene, preparation and status records, plus the
+single 2(b) failure JSON comprised **11 files, totaling 141.2 KiB**. Per-scene records support the exact-match checks and timing
 comparisons; experiment 3's full results explain its rejection. Seven preliminary smoke-test files and the redundant
 2(b) preparation CSV were removed. Checkpoints and input data are untouched. All findings remain in this document;
 `future_directions.md` is unchanged.
@@ -67,7 +74,8 @@ comparisons; experiment 3's full results explain its rejection. Seven preliminar
 Cleanup validation on 2026-11-30 passed 61 non-training regression tests and three CUDA graph tests. A short GPU
 check of the retained combined path used seed-0 weights, five scenes and K = 16/64: all ten measured comparisons
 had identical logits, auxiliary outputs and picks. Its temporary outputs are under `/tmp/dps_cleanup_cuda_graph*`;
-the full benchmark evidence below was not overwritten. Recorded SHA-256 hashes still match all ten full-run files.
+the full benchmark evidence was retained at that time. The recorded SHA-256 hashes below describe those
+historical files before the ps_safety runs began reusing their paths.
 
 ## Experiment 1: reuse the sampler's scene encoding
 
@@ -79,11 +87,11 @@ duplicate forward pass. It does not retrain the model or change candidate genera
 
 | File | Change |
 | --- | --- |
-| [sampling.py](../diffusion_planner/scorer/sampling.py) | Optional `return_encoding=True` returns the original scene encoding alongside candidates, before repetition across K. Existing callers still receive only candidates by default. |
-| [selectors.py](../diffusion_planner/scorer/selectors.py) | `SelectionContext.encoding` carries the encoding. Both verifier selectors can use it after an initialization-time check for identical encoder weights/buffers and evaluation mode. |
-| [planner.py](../diffusion_planner/scorer/planner.py) | Checks encoder compatibility during initialization and passes the sampler's encoding into each selection call. |
-| [bench_selectors.py](../scripts/bench_selectors.py) | Times both paths on the same candidates, checks outputs/picks, and records configuration and hardware. |
-| [Sampling tests](../tests/test_sampling.py), [verifier tests](../tests/test_verifier.py), [planner tests](../tests/test_planner_report.py) | Cover unchanged candidates and RNG state, encoding propagation, encoder-call avoidance, matching picks, and rejection of incompatible encoders. |
+| sampling.py | Optional `return_encoding=True` returns the original scene encoding alongside candidates, before repetition across K. Existing callers still receive only candidates by default. |
+| selectors.py | `SelectionContext.encoding` carries the encoding. Both verifier selectors can use it after an initialization-time check for identical encoder weights/buffers and evaluation mode. |
+| planner.py | Checks encoder compatibility during initialization and passes the sampler's encoding into each selection call. |
+| bench_selectors.py | Times both paths on the same candidates, checks outputs/picks, and records configuration and hardware. |
+| Sampling tests, verifier tests, planner tests | Cover unchanged candidates and RNG state, encoding propagation, encoder-call avoidance, matching picks, and rejection of incompatible encoders. |
 
 The runtime default reuses an available, verified encoding. `reuse_encoding=False` on the selector retains the original
 path. Calls without an encoding also recompute it; the benchmark uses this behavior for its baseline.
@@ -108,7 +116,7 @@ path. Calls without an encoding also recompute it; the benchmark uses this behav
 | Sampling seed | 0, reset for each checkpoint |
 | Warmup | 10 iterations per checkpoint on the first scene; excluded from statistics |
 | Timing | Wall-clock milliseconds with CUDA synchronization before and after each timed call; execution order alternates |
-| Source data | [runtime_encoding_reuse_k16.csv](../results/runtime_encoding_reuse_k16.csv), three summary rows |
+| Source data | runtime_encoding_reuse_k16.csv, three summary rows |
 
 These are 50 distinct cached scenes evaluated with three checkpoints, not 150 distinct scenes. Candidates are sampled
 once for each scene/checkpoint iteration and reused by both paths. The benchmark measures the real selector, including
@@ -211,7 +219,7 @@ that cannot affect the scalar features before running the existing geometric cal
 training labels or feature definitions change. Experiments 2(b) and 2(c) are not included in this implementation.
 
 A fixed-radius cutoff would be incorrect: even far from the road, features use the nearest lane's heading, speed
-limit and width. The pruning in [lane_features.py](../diffusion_planner/scorer/lane_features.py) instead retains:
+limit and width. The pruning in lane_features.py instead retains:
 
 - Lane polygons whose bounding boxes overlap the planned corners' bounding box expanded by 4 m. This preserves
   corner containment counts and signed distances before their existing clipping limit.
@@ -320,7 +328,7 @@ isolate their separate contributions to the larger saving at K = 64.
 ### Reproduce the paired benchmark
 
 Use the same environment and idle-GPU setup as experiment 1. Both paths reuse the same scene encoding and candidate
-trajectories. [bench_lane_pruning.py](../scripts/bench_lane_pruning.py) requires exact scalar-feature equality,
+trajectories. bench_lane_pruning.py requires exact scalar-feature equality,
 matching logits within `atol=1e-5, rtol=1e-5`, and identical selected candidates. An error stops the run.
 
 ```bash
@@ -340,8 +348,8 @@ python scripts/bench_lane_pruning.py \
   --out results/runtime_lane_pruning.csv
 ```
 
-The recorded files are [runtime_lane_pruning.csv](../results/runtime_lane_pruning.csv) (six summary rows) and
-[runtime_lane_pruning_scenes.csv](../results/runtime_lane_pruning_scenes.csv) (300 measured scene/checkpoint/K
+The recorded files are runtime_lane_pruning.csv (six summary rows) and
+runtime_lane_pruning_scenes.csv (300 measured scene/checkpoint/K
 combinations). Use a different output filename for repeat measurements to preserve this run. Timings exclude warmup
 and use CUDA synchronization with alternating baseline/pruned order. Every recorded summary row has
 `feature_matches == pick_matches == scenes == 50` and `max_feature_error == max_logit_error == 0`.
@@ -383,7 +391,7 @@ warmup. It stopped during the **first warmup at K = 16**, before any measured sc
 single-scene run reproduced the failure. Both used PyTorch `2.0.0+cu118` on the RTX 4090.
 
 The repeat's failure details and preparation time are preserved in
-[runtime_lane_compile_probe_compiler.json](../results/runtime_lane_compile_probe_compiler.json), copied unchanged
+runtime_lane_compile_probe_compiler.json, copied unchanged
 from the `/tmp/dps_lane_compile_verify*` run recorded in the JSON. Its redundant preparation CSV was removed. [7]
 
 | Check on `sg-one-north_1b3f926851c35f8f`, K = 16 | Result |
@@ -531,15 +539,15 @@ graph. The route encoder filters valid batch rows dynamically, and lane pruning 
 these cannot be captured unchanged into the fixed-shape network graph. Their costs remain in **both full-selection
 timings**. The graph receives the resulting memory, padding mask, candidates and scalar lane features.
 
-- [model.py](../diffusion_planner/scorer/model.py) separates the timestep decoder/heads into a shared method and allows
+- model.py separates the timestep decoder/heads into a shared method and allows
   the existing token projection to consume precomputed lane features. Ordinary forward still uses the same path
   with on-demand features. Fixed current-pose and metric-index tensors are device buffers excluded from checkpoints;
   known repeat output sizes are supplied explicitly. These remove capture-incompatible host transfers/synchronization
   while preserving constant values and tensor results. Model weights and checkpoint keys are unchanged.
-- [cuda_graph_verifier.py](../diffusion_planner/scorer/cuda_graph_verifier.py) warms up and captures one graph for one
+- cuda_graph_verifier.py warms up and captures one graph for one
   checkpoint/input signature. Every replay copies fresh inputs, runs the graph and clones its outputs, so later
   replays cannot overwrite tensors returned by an earlier call. Input/output copy costs are included in timings.
-- [bench_cuda_graph.py](../scripts/bench_cuda_graph.py) alternates eager/graph timing order on identical candidates,
+- bench_cuda_graph.py alternates eager/graph timing order on identical candidates,
   synchronizes CUDA around each timed call, and compares both network outputs and complete verifier forwards.
 
 The capture-enabling changes to constants and repeat operations are shared by the eager and graph paths. Thus the
@@ -697,40 +705,40 @@ Use a new output filename for repeat runs. Check `completed=true`, all output/pi
 latencies, p90s and preparation costs before accepting replay for subsequent runs. `select_speedup > 1` means faster
 selection; below 1 means slower. Preserve this recorded run by choosing a new output filename when repeating it.
 
-## Sources and run provenance
+## Historical source descriptions and run provenance
 
-1. [Experiment 1 CSV](../results/runtime_encoding_reuse_k16.csv): authoritative full-precision measurements for the
+1. Experiment 1 CSV: authoritative full-precision measurements for the
    tables and calculations. It agrees with the user-supplied console output dated 2026-11-30, which also supplies
    the machine name, pre-run GPU state, driver version and attention-mask warning.
-2. [Speed experiment plan](future_directions.md#speed-experiments) and
-   [historical speed results](run_status.md#speed-2026-11-28-clean): experiment definitions and earlier aegis context.
-3. [Benchmark implementation](../scripts/bench_selectors.py): scene selection, sampling, timing, correctness checks
+2. Speed experiment plan and
+   historical speed results: experiment definitions and earlier aegis context.
+3. Benchmark implementation: scene selection, sampling, timing, correctness checks
    and summary definitions. The run used branch `speed-experiments`, checkpoint-import commit `d5de295`, plus the
    then-uncommitted experiment 1 implementation described above. That commit alone does not contain the optimization.
-4. [Experiment 2(a) summary CSV](../results/runtime_lane_pruning.csv): all six full-precision checkpoint/K summaries,
+4. Experiment 2(a) summary CSV: all six full-precision checkpoint/K summaries,
    including timing medians/p90s, correctness checks and recorded environment settings.
-5. [Experiment 2(a) per-scene CSV](../results/runtime_lane_pruning_scenes.csv): the 300 measured comparisons used to
+5. Experiment 2(a) per-scene CSV: the 300 measured comparisons used to
    verify summary calculations, matching outputs/picks, distinct scene counts and individual timing regressions.
-6. [Lane-pruning benchmark](../scripts/bench_lane_pruning.py): experiment 2(a)'s paired comparison and correctness
+6. Lane-pruning benchmark: experiment 2(a)'s paired comparison and correctness
    gates. It ran with the experiment 1 and 2(a) working-tree changes; no later optimization is included.
-7. [Experiment 2(b) repeated precheck](../results/runtime_lane_compile_probe_compiler.json): configuration,
+7. Experiment 2(b) repeated precheck: configuration,
    compiler timing, feature/logit differences, matched pick and identical repeated eager logits for the failed case.
-8. [Experiment 3 full summary](../results/runtime_route_progress.csv): six checkpoint/K timing summaries and
+8. Experiment 3 full summary: six checkpoint/K timing summaries and
     correctness counts, with encoding reuse/pruning enabled and compilation disabled.
-9. [Experiment 3 full per-scene results](../results/runtime_route_progress_scenes.csv): 300 measured pairs used to
+9. Experiment 3 full per-scene results: 300 measured pairs used to
     verify summary calculations, exact picks, distinct scene counts and paired latency differences.
-10. [Experiment 3 full run status](../results/runtime_route_progress_status.json): completed run, no failure,
+10. Experiment 3 full run status: completed run, no failure,
     all three checkpoints, 50 scenes, K = 16/64 and the recorded environment/configuration.
-11. [Experiment 4 full summary](../results/runtime_cuda_graph.csv): all six checkpoint/K timing summaries and exact
+11. Experiment 4 full summary: all six checkpoint/K timing summaries and exact
     output/pick match counts, with the accepted baseline optimizations enabled.
-12. [Experiment 4 full scene records](../results/runtime_cuda_graph_scenes.csv): 300 paired comparisons supporting
+12. Experiment 4 full scene records: 300 paired comparisons supporting
     summary reconciliation, exact-output checks and per-scene latency savings.
-13. [Experiment 4 full preparation record](../results/runtime_cuda_graph_preparation.csv): startup times and allocated
+13. Experiment 4 full preparation record: startup times and allocated
     GPU memory changes for six graphs, separate from steady-state timings.
-14. [Experiment 4 full run status](../results/runtime_cuda_graph_status.json): complete run, no failure, six captures
+14. Experiment 4 full run status: complete run, no failure, six captures
     and explicit configuration/environment settings.
 
-SHA-256 of the recorded full-run result files:
+Historical SHA-256 values (not checksums of replacement ps_safety files):
 
 ```text
 ba6f56946962c3c761fe8c463f598f2f2c29111257dd6af23a168914013add9b  runtime_encoding_reuse_k16.csv

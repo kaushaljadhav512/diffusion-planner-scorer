@@ -1,4 +1,4 @@
-"""Experiment 4: eager versus CUDA graph replay of the S1-EP timestep network.
+"""Experiment 4: eager versus CUDA graph replay of the scalar timestep network.
 
 Both paths keep encoding reuse, eager lane pruning and NumPy/CPU route progress. No torch.compile is used.
 Captures kinematic/lane projections, decoder and heads; route encoding and lane geometry remain eager.
@@ -25,7 +25,7 @@ from diffusion_planner.scorer.selectors import SelectionContext, VerifierExpertP
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--ckpts", nargs="+", required=True, help="unique name=path for each S1-EP checkpoint")
+    ap.add_argument("--ckpts", nargs="+", required=True, help="unique name=path for each scalar verifier checkpoint")
     ap.add_argument("--K", nargs="+", type=int, default=[16, 64])
     ap.add_argument("--num_scenes", type=int, default=50)
     ap.add_argument("--warmup", type=int, default=10)
@@ -71,18 +71,19 @@ def main():
               "eager_scope": "scene/route encoding, lane geometry, CPU progress and final selection"}
 
     def save():
-        if rows:
-            pd.DataFrame(rows).to_csv(out, index=False)
-        if per_scene:
-            pd.DataFrame(per_scene).to_csv(out.with_name(out.stem + "_scenes.csv"), index=False)
-        if preparation:
-            pd.DataFrame(preparation).to_csv(out.with_name(out.stem + "_preparation.csv"), index=False)
+        # A failed rerun must replace old successful tables, even before its first capture or measurement.
+        pd.DataFrame(rows, columns=None if rows else ["model", "K", "scenes"]).to_csv(out, index=False)
+        pd.DataFrame(per_scene, columns=None if per_scene else ["model", "K", "scene"]).to_csv(
+            out.with_name(out.stem + "_scenes.csv"), index=False)
+        pd.DataFrame(preparation, columns=None if preparation else ["model", "K", "prepare_ms"]).to_csv(
+            out.with_name(out.stem + "_preparation.csv"), index=False)
         status["completed_groups"] = len(rows)
         status["measured_comparisons"] = len(per_scene)
         status["graph_captures"] = len(preparation)
         out.with_name(out.stem + "_status.json").write_text(json.dumps(status, indent=2) + "\n")
 
     location = "initialization"
+    save()
     try:
         with torch.no_grad():
             for K in args.K:

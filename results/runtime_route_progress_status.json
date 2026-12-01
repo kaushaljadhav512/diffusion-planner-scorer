@@ -3,9 +3,9 @@
   "failure": null,
   "arguments": {
     "ckpts": [
-      "S1EP0=results/verifier/s1_ep_cv_seed0/best.pt",
-      "S1EP1=results/verifier/s1_ep_cv_seed1/best.pt",
-      "S1EP2=results/verifier/s1_ep_cv_seed2/best.pt"
+      "PSSafety0=results/verifier/ps_safety/best.pt",
+      "PSSafety1=results/verifier/ps_safety/seed1/best.pt",
+      "PSSafety2=results/verifier/ps_safety/seed2/best.pt"
     ],
     "K": [
       16,
@@ -25,6 +25,10 @@
   "encoding_reuse": true,
   "prune_lanes": true,
   "compile_lanes": false,
+  "cuda_graph": false,
+  "atol": 1e-05,
+  "rtol": 1e-05,
+  "note": "Progress checks use float32 values consumed by the selector. Geometry/cumsum use float32; endpoint projections use float64. All construction and transfers are timed.",
   "completed_groups": 6,
   "measured_comparisons": 300
 }

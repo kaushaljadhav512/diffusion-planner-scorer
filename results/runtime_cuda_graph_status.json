@@ -3,9 +3,9 @@
   "failure": null,
   "arguments": {
     "ckpts": [
-      "S1EP0=results/verifier/s1_ep_cv_seed0/best.pt",
-      "S1EP1=results/verifier/s1_ep_cv_seed1/best.pt",
-      "S1EP2=results/verifier/s1_ep_cv_seed2/best.pt"
+      "PSSafety0=results/verifier/ps_safety/best.pt",
+      "PSSafety1=results/verifier/ps_safety/seed1/best.pt",
+      "PSSafety2=results/verifier/ps_safety/seed2/best.pt"
     ],
     "K": [
       16,

@@ -1,0 +1,10 @@
+[pruning] 50 scenes, K=[16, 64], NVIDIA GeForce RTX 4090; encoding reuse ON for both paths
+/home/teamj/miniconda3/envs/diffusion_planner/lib/python3.9/site-packages/torch/nn/modules/activation.py:1144: UserWarning: Converting mask without torch.bool dtype to bool; this will negatively affect performance. Prefer to use a boolean mask directly. (Triggered internally at ../aten/src/ATen/native/transformers/attention.cpp:150.)
+  return torch._native_multi_head_attention(
+[pruning] PSSafety0 K=16: features/picks 50/50 match; lane 2.359 -> 1.827 ms; select 4.357 -> 4.288 ms (1.016x)
+[pruning] PSSafety1 K=16: features/picks 50/50 match; lane 2.354 -> 1.824 ms; select 4.301 -> 4.157 ms (1.035x)
+[pruning] PSSafety2 K=16: features/picks 50/50 match; lane 2.356 -> 1.821 ms; select 4.267 -> 4.133 ms (1.032x)
+[pruning] PSSafety0 K=64: features/picks 50/50 match; lane 9.496 -> 2.146 ms; select 12.059 -> 4.713 ms (2.559x)
+[pruning] PSSafety1 K=64: features/picks 50/50 match; lane 9.504 -> 2.162 ms; select 12.060 -> 4.779 ms (2.523x)
+[pruning] PSSafety2 K=64: features/picks 50/50 match; lane 9.506 -> 2.172 ms; select 12.080 -> 4.772 ms (2.531x)
+[pruning] wrote results/runtime_lane_pruning.csv and results/runtime_lane_pruning_scenes.csv

@@ -18,13 +18,35 @@ seeds in `results/verifier/ps_safety/`). Final numbers are on the full Test14-ha
 `ps_safety` beats vanilla DP by 1.1 in both modes, ties `pdm_sl` non-reactive (+0.36, inside seed noise) at a quarter
 of its selection time, and trails it by 2.1 reactive. Test14-hard-100 is the screening split; details below.
 
+## Experiment status: ps_safety speed runs (2026-11-30)
+
+**Recommended measured configuration: 1 + 2(a) + 4, with CPU route progress.** The cached-scene speed experiments
+are evaluated. Full results, commands and source files are in
+[speed_experiments_ps_safety.md](speed_experiments_ps_safety.md#experiment-status).
+
+| Experiment | Status / decision | Latest ps_safety result |
+| --- | --- | --- |
+| 1. Encoding reuse | Complete — keep | Selection latency 32.07% lower at K = 16; 150/150 matching picks, zero logit difference |
+| 2(a). Eager lane pruning | Complete — keep | Selection latency 2.68% lower at K = 16 and 60.59% lower at K = 64; 300/300 matching features, logits and picks |
+| 2(b). Compiled lane features | Failed correctness — implementation removed | First seed-0/K = 16 warmup fails the all-logit tolerance check; features pass and pick matches; no accepted speedup result |
+| 3. GPU route progress | Complete — GPU implementation removed; CPU retained | Correctness passes; selection 2.32% slower at K = 16 and 2.37% faster at K = 64; modest K = 64 benefit did not justify retaining the implementation; results preserved |
+| 4. CUDA graph replay | Complete — keep for repeated inference | Additional latency reduction of 14.05% at K = 16 and 3.35% at K = 64 on top of 1 + 2(a); all 300 pairs faster, identical logits/aux/picks |
+
+These are RTX 4090 cached-scene measurements over 50 scenes and three checkpoints, summarized using means of
+checkpoint medians. With 1 + 2(a) + 4, selection measures **3.5924 ms at K = 16** and **4.5303 ms at K = 64**;
+graph preparation costs 43.7–63.0 ms per checkpoint/K and is excluded. The closed-loop timing tables below
+remain the earlier RTX 5080 measurements. A clean closed-loop re-timing of the retained configuration is still
+pending; cached-scene gains should not be substituted into those tables or combined across experiment sessions.
+
 ## Documents
 
-The docs in this folder are the source of truth. Results tables live only on this page.
+The docs in this folder are the source of truth. Closed-loop results live on this page; detailed cached-scene
+speed measurements live in the ps_safety speed report.
 
 | Document | What it covers |
 | --- | --- |
 | [future_directions.md](future_directions.md) | the plan: speed optimization, K ablation, and two stretch experiments |
+| [speed_experiments_ps_safety.md](speed_experiments_ps_safety.md) | current speed-experiment status, cached-scene results, commands and evidence for 1, 2(a), 2(b), 3 and 4 |
 | [verifier_architecture.md](verifier_architecture.md) | the model (w5 → w6 → S1 → S1-EP → `ps_safety`), how PDM computes each label, training, inference |
 | [s1_ep_architecture.md](s1_ep_architecture.md) | S1-EP's target, results and how to reproduce them |
 | [s1_closed_loop_diagnosis.md](s1_closed_loop_diagnosis.md) | why S1 hits pedestrians |
@@ -187,7 +209,8 @@ direction 1.
 - Breakdown (`results/runtime_selectors_micro.csv`, `scripts/bench_selectors.py`, 50 cached scenes): at K = 16 S1-EP's
   6.5 ms forward pass is 2.9 ms of per-step lane features and 2.2 ms of its own DP encoder pass; route progress adds
   0.7 ms on CPU. At K = 64 the lane features take 11.2 ms of 15.5. Passing the sampler's encoding to the selector
-  (not wired yet) saves about 2.2 ms; batching the lane features is the main remaining cost.
+  was estimated to save about 2.2 ms in that earlier breakdown. Encoding reuse, eager lane pruning and graph
+  replay have since been benchmarked with ps_safety; see the current experiment status above.
 - The older grid timings (`select_ms` in `results/selectors_test14-hard_*.csv`) come from many workers sharing one GPU
   and are not comparable: GPU work (the verifiers) queues behind other workers, PDM's CPU work mostly does not, so
   they showed S1-EP at 42.6 ms against `pdm_sl`'s 43.9.
