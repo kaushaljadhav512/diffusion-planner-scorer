@@ -133,6 +133,35 @@ in `results/selectors_test14-hard_runs.csv` and `results/selectors_test14-hard_s
   / 64 is next and needs its checkpoints.
 - The `select_ms` in these rows comes from 3 workers on one GPU, so use the clean timings below for speed.
 
+## K ablation, step 3: S1-EP and `ps_safety` (2026-11-30)
+
+Same setup as step 2 (Test14-hard-100, non-reactive, noise 1.5, seeds 0–2, lab PC; verifier seed = sampling seed,
+checkpoints `results/verifier/s1_ep_cv_seed<n>/` and `results/verifier/ps_safety/[seed<n>/]`). K = 16 rows are the
+existing E5 runs. Rows are in the same two CSVs (`dp_k<K>_verifier_ep_cv_s1ep_noise1.5*`,
+`dp_k<K>_verifier_ep_cv_ps_safety_noise1.5*`).
+
+| K | `first` | `pdm_sl` | S1-EP | `ps_safety` | `ps_safety` collision-free | `ps_safety` TTC | `ps_safety` route progress |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 4 | 74.95 ± 1.09 | 77.09 ± 0.30 | 75.87 ± 0.51 | **77.90 ± 1.08** | 88.8 | 78.3 | 91.6 |
+| 8 | 75.18 ± 0.81 | 77.60 ± 0.76 | 76.44 ± 1.85 | 77.17 ± 0.25 | 87.8 | 79.0 | 90.9 |
+| 16 | 75.13 ± 0.68 | 78.52 ± 0.51 | 76.84 ± 1.75 | 77.45 ± 1.96 | 88.5 | 79.7 | 90.5 |
+| 32 | 74.89 ± 0.91 | 79.14 ± 0.67 | 76.61 ± 1.20 | 76.61 ± 2.29 | 86.8 | 78.7 | 90.0 |
+| 64 | 75.32 ± 1.67 | **79.35 ± 0.09** | 75.27 ± 0.89 | 76.97 ± 1.03 | 88.0 | 78.7 | 89.6 |
+
+Per seed, `ps_safety` (seeds 0 / 1 / 2): K = 4 76.90 / 77.77 / 79.04, K = 8 77.39 / 76.91 / 77.20, K = 32 78.67 /
+74.14 / 77.01, K = 64 78.16 / 76.37 / 76.39.
+
+- The learned selectors do not gain from K. S1-EP rises slightly to K = 16 and falls at K = 64 (75.27, level with
+  `first`), the winner's-curse pattern: more candidates give its scoring errors more chances to pick a bad one.
+  `ps_safety` is flat at about 77 from K = 4 to 64; it avoids S1-EP's drop at K = 64 (+1.70) but every K-to-K
+  difference is inside seed noise.
+- Only `pdm_sl` turns more candidates into score: from K = 16 up it leads `ps_safety` by 1.1 to 2.5.
+- Route progress falls with K for both learned selectors (`ps_safety` 91.6 → 89.6, S1-EP 91.0 → 88.4) while `pdm_sl`'s
+  stays at 93; their collision and TTC rates do not improve with K.
+- Equal selection time (clean timings below; `ps_safety` has S1-EP's network): at 16.8 ms, `ps_safety` K = 64 (76.97)
+  ties `pdm_sl` K = 4 (77.09), where S1-EP K = 64 lost by 1.8. The best score at the lowest time is `ps_safety` at
+  K = 4 (77.90, 6.6 ms), 0.81 above `pdm_sl` at K = 4 (16.8 ms) but inside seed noise.
+
 ## Speed (2026-11-28, clean)
 
 Single-worker closed-loop simulations on aegis (RTX 5080) with nothing else on the GPU or CPU, the same 10 scenarios

@@ -17,7 +17,7 @@ samples).
 | 1 | Per-step PDM labels (E0–E6) | E0–E5 done: `ps_safety` 77.45, not significant over S1-EP; E6 next | no (sidecar built) |
 | 2 | Per-step agent features | designed, not started; after E-series | first version no; full version yes |
 | 3 | Minimum E for a stopped ego | not started; independent of 1 and 2 | no |
-| 4 | K ablation (number of candidates) | step 2 for `first` and `pdm_sl` done (Risha, lab PC): `pdm_sl` 77.09 → 79.35 from K = 4 to 64, flat after 32; S1-EP at other K needs its checkpoints | no |
+| 4 | K ablation (number of candidates) | done (Risha, lab PC): `pdm_sl` 77.09 → 79.35 from K = 4 to 64, flat after 32; S1-EP falls to 75.27 at K = 64; `ps_safety` flat at about 77 (77.90 at K = 4, 76.97 at K = 64), ties `pdm_sl` at equal time | no |
 | 5 | Scale-out of the winner | after 1–2 | no |
 
 Each training run is about 2.3 h on aegis per seed, followed by closed-loop runs. Ask before every GPU run on aegis.
