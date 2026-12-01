@@ -192,7 +192,7 @@ direction 1.
   and are not comparable: GPU work (the verifiers) queues behind other workers, PDM's CPU work mostly does not, so
   they showed S1-EP at 42.6 ms against `pdm_sl`'s 43.9.
 
-## Speed experiment 2c: signed-distance raster lane features (2026-11-30, in progress)
+## Speed experiment 2c: signed-distance raster lane features (2026-11-30)
 
 `--step-lane raster` (`diffusion_planner/scorer/lane_features.py`): the 14 per-step lane scalars, with the corner and
 route signed distances (0-3, 6), on-route flag (5) and lane count (4) read from per-scene rasters at 0.2 m over the
@@ -214,7 +214,20 @@ every batch), inference faster.
 | `ps_safety_raster` | 20 | 0.0198 | 0.756 / 0.780 | **0.642** | 0.962 / 0.884 |
 
 Close to `ps_safety` offline except collision pair accuracy, which varies 0.73-0.82 across `ps_safety`'s own seeds.
-Closed loop (Test14-hard-100, NR, seed 0) and a clean closed-loop timing are next.
+
+Closed loop, Test14-hard-100, NR, K = 16, noise 1.5, seed 0 (`verifier_ep_cv`, `VERIFIER_RAW=computed`), and clean
+selection timing (single worker, idle GPU, 10 scenarios, median over scenarios of each scenario's median;
+`results/runtime_speed_exp5_2c.csv`):
+
+| Selector | CLS (seed 0) | Collision-free | TTC | Drivable | Select ms, K = 16 | Select ms, K = 64 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ps_safety` (exact lane features) | **79.64** (3 seeds 77.45 ± 1.96) | 90.0 | 81.0 | 96.0 | 7.76 | 16.82 |
+| `ps_safety_raster` | 78.21 | 89.0 | 79.0 | 96.0 | 7.35 | **10.15** |
+| `ps_safety_nolane` (speed experiment 5) | 75.92 | 86.0 | 77.0 | 95.0 | **5.09** | **5.58** |
+
+The raster keeps most of the closed-loop score (1.4 below `ps_safety`'s seed 0, above its 3-seed mean; one seed, so
+within seed noise) and selects 40% faster at K = 64, but only 0.4 ms faster at K = 16, where the lane features are a
+small part of the selection. Seeds 1 and 2 would settle whether the 1.4 is noise.
 
 ## Earlier checks: learning curve and reactive agreement (2026-11-11)
 
