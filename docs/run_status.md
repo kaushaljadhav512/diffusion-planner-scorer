@@ -227,7 +227,22 @@ selection timing (single worker, idle GPU, 10 scenarios, median over scenarios o
 
 The raster keeps most of the closed-loop score (1.4 below `ps_safety`'s seed 0, above its 3-seed mean; one seed, so
 within seed noise) and selects 40% faster at K = 64, but only 0.4 ms faster at K = 16, where the lane features are a
-small part of the selection. Seeds 1 and 2 would settle whether the 1.4 is noise.
+small part of the selection.
+
+Seeds 1 and 2 (2026-12-01; same recipe and closed-loop setup, closed-loop seed = training seed; checkpoints in
+`results/verifier/ps_safety_raster/seed{1,2}/`):
+
+| Seed | Raster best epoch | Raster regret | Raster collision / TTC pair acc | Raster drivable pair acc | Raster CLS | `ps_safety` CLS |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | 20 | 0.0198 | 0.756 / 0.780 | 0.642 | 78.21 | **79.64** |
+| 1 | 9 | 0.0194 | 0.805 / 0.819 | 0.633 | **78.15** | 76.85 |
+| 2 | 12 | 0.0190 | 0.807 / 0.788 | 0.603 | **77.96** | 75.85 |
+| Mean ± sd | | 0.0194 | 0.789 / 0.796 | 0.626 | **78.11 ± 0.13** | 77.45 ± 1.96 |
+
+Over three seeds, Test14-hard-100 NR, means: collision-free 88.7 vs 88.5, TTC 79.3 vs 79.7, drivable 96.0 vs 95.0
+(raster vs `ps_safety`). The raster matches `ps_safety` in closed loop (0.7 higher on the mean, well inside
+`ps_safety`'s seed spread) and is much steadier across seeds; with 100 scenarios and three seeds it does not show the
+raster is better, only that it is not worse. Recommendation: use `ps_safety_raster` where selection at K = 64 matters.
 
 ## Earlier checks: learning curve and reactive agreement (2026-11-11)
 

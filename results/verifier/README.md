@@ -49,3 +49,13 @@ signed-distance rasters), seed 0. Best epoch 20 of 30: validation regret 0.0198,
 0.780, drivable pair acc 0.642. SHA-256 of `best.pt`: `9b29550b5660553890d3e72ad775fe6c5f40cfe5030efa11e5f42db17dd25155`.
 `train.log` is the queue log (the feature benchmark ran before it in a first attempt; its output is
 `results/raster_bench.json`). Results: `docs/run_status.md`, "Speed experiment 2c".
+
+Seeds 1 and 2 (`seed1/`, `seed2/`, 2026-12-01), same command with `--seed 1` / `--seed 2`:
+
+| Seed | Best epoch | Regret | Collision / TTC pair acc | Drivable pair acc | CLS (Test14-hard-100 NR) | SHA-256 of `best.pt` |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 9 | 0.0194 | 0.805 / 0.819 | 0.633 | 78.15 | `b443d77f529d914c81a1e728695ceff1785d46ba15ddddf2db21473a47798722` |
+| 2 | 12 | 0.0190 | 0.807 / 0.788 | 0.603 | 77.96 | `2805ceff7de4ea106dec9e34fa4ec698e59691ae1741cd9c5010e5b5f761a380` |
+
+Their `train.log` holds training and closed loop for that seed; the two seeds trained in parallel, so epochs are about
+12 min rather than 5.5.
