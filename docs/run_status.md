@@ -192,6 +192,21 @@ direction 1.
   and are not comparable: GPU work (the verifiers) queues behind other workers, PDM's CPU work mostly does not, so
   they showed S1-EP at 42.6 ms against `pdm_sl`'s 43.9.
 
+## Speed experiment 5: `ps_safety` without lane features (2026-11-30, in progress)
+
+The `ps_safety` recipe with `--step-lane scalars` removed (no per-step lane features; otherwise identical, seed 0).
+Checkpoint, metrics, per-epoch log and training log in `results/verifier/ps_safety_nolane/`. Training took 50 min on
+aegis (about 1.7 min per epoch, against about 3.9 for `ps_safety`).
+
+| Seed 0, validation (best epoch) | Best epoch | Regret | Collision / TTC pair acc | Drivable pair acc | Step collision / drivable AUROC |
+| --- | --- | --- | --- | --- | --- |
+| `ps_safety` | 20 | **0.0192** | **0.804** / 0.792 | **0.630** | **0.957** / 0.884 |
+| `ps_safety_nolane` | 16 | 0.0230 | 0.784 / 0.786 | 0.509 | 0.942 / 0.868 |
+
+Without lane features the verifier cannot rank candidates by drivable area (0.51, chance); regret is 0.0038 worse.
+Closed loop (Test14-hard-100, NR, seed 0) and a clean selection timing are next; offline metrics have misranked
+closed loop before, so no conclusion yet.
+
 ## Earlier checks: learning curve and reactive agreement (2026-11-11)
 
 Two week-3 checks whose code stays on branches `learning-curve` and `reactive-agreement` (not merged); their results
