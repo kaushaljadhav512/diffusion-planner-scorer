@@ -144,7 +144,7 @@ def test_segment_features():
     assert torch.allclose(s[left0][:, 1] * 10, torch.full((int(left0.sum()),), 1.75), atol=1e-4)
 
 
-@pytest.mark.parametrize("mode", ["scalars", "segments"])
+@pytest.mark.parametrize("mode", ["scalars", "segments", "raster"])
 def test_verifier_step_lane_shapes_and_equivariance(config, mode):
     torch.manual_seed(0)
     model = Verifier(config, arch="timestep", step_lane=mode).eval()
@@ -165,7 +165,7 @@ def test_step_lane_needs_timestep(config):
         Verifier(config, arch="plan", step_lane="scalars")
 
 
-@pytest.mark.parametrize("mode", ["scalars", "segments"])
+@pytest.mark.parametrize("mode", ["scalars", "segments", "raster"])
 def test_train_with_step_lane(tmp_path, config, mode):
     _write_dataset(tmp_path / "labels", config, n_scenarios=4, steps=4)
     args = train_module.parse_args([
@@ -179,3 +179,69 @@ def test_train_with_step_lane(tmp_path, config, mode):
     # Old checkpoints have no step_lane: they load as w6
     model = Verifier(config, **{k: v for k, v in ckpt["hparams"].items() if k != "step_lane"})
     assert model.step_lane == "none"
+
+
+def _curvy_inputs(batch=2, seed=0):
+    """_inputs with jittered lanes, so the raster sees curved boundaries."""
+    g = torch.Generator().manual_seed(seed)
+    inputs = _inputs(batch=batch)
+    inputs["lanes"] = inputs["lanes"] + 0.01 * torch.randn(inputs["lanes"].shape, generator=g) * (inputs["lanes"] != 0)
+    return inputs
+
+
+def _spread_plans(batch=2, seed=0):
+    """Plans that drift across both lanes and off the road, at a slight yaw."""
+    g = torch.Generator().manual_seed(seed)
+    plans = torch.zeros(batch, 6, 80, 4)
+    t = torch.linspace(0.1, 8.0, 80)
+    plans[..., 0] = t * 5.0
+    slope = torch.randn(batch, 6, 1, generator=g) * 0.6
+    plans[..., 1] = t * slope
+    yaw = torch.atan(slope / 5.0).expand(-1, -1, 80)
+    plans[..., 2], plans[..., 3] = torch.cos(yaw), torch.sin(yaw)
+    return plans
+
+
+def test_raster_matches_exact_features():
+    """Raster features 0-3 and 6 are within about 0.1 m of the exact ones, 7-13 are identical."""
+    inputs, plans = _curvy_inputs(), _spread_plans()
+    exact = step_lane_features(inputs, plans, HORIZON)["scalars"]
+    raster = step_lane_features(inputs, plans, HORIZON, raster=True)["scalars"]
+    assert raster.shape == exact.shape and torch.isfinite(raster).all()
+
+    corner_err = (raster[..., 0:4] - exact[..., 0:4]).abs() * 2.0          # metres
+    unclipped = exact[..., 0:4].abs() < 1.99
+    assert unclipped.sum() > 500
+    assert corner_err[unclipped].quantile(0.95) < 0.1
+    assert corner_err[unclipped].max() < 0.25
+    route_err = (raster[..., 6] - exact[..., 6]).abs() * 5.0
+    assert route_err[exact[..., 6].abs() < 1.99].quantile(0.95) < 0.1
+    # Route membership agrees except right at the route's edge
+    disagree = raster[..., 5] != exact[..., 5]
+    assert (exact[..., 6][disagree].abs() * 5.0 < 0.15).all()
+    assert torch.equal(raster[..., 7:], exact[..., 7:])
+
+
+def test_raster_count_and_coarse_grid(monkeypatch):
+    """Lane count on a known layout; a capped grid still covers every point and stays finite."""
+    inputs = _inputs()
+    f = step_lane_features(inputs, _plans([0.0, 1.75, 9.0]), HORIZON, raster=True)["scalars"][0, :, 5]
+    assert f[0, 4] == pytest.approx(1 / 3) and f[1, 4] == pytest.approx(2 / 3) and f[2, 4] == 0
+    assert (f[2, 0:4] > 0).all() and (f[0, 0:4] < 0).all()
+
+    from diffusion_planner.scorer import lane_features as lf
+    monkeypatch.setattr(lf, "RASTER_MAX_CELLS", 2000)
+    coarse = step_lane_features(_curvy_inputs(), _spread_plans(), HORIZON, raster=True)["scalars"]
+    exact = step_lane_features(_curvy_inputs(), _spread_plans(), HORIZON)["scalars"]
+    assert torch.isfinite(coarse).all()
+    assert ((coarse[..., 0:4] - exact[..., 0:4]).abs() * 2.0).median() < 0.5
+
+
+def test_raster_without_lanes():
+    inputs = _inputs()
+    inputs["lanes"] = torch.zeros_like(inputs["lanes"])
+    inputs["route_lanes"] = torch.zeros_like(inputs["route_lanes"])
+    f = step_lane_features(inputs, _plans([0.0]), HORIZON, raster=True)["scalars"]
+    assert torch.isfinite(f).all()
+    assert torch.allclose(f[..., 0:4], torch.full_like(f[..., 0:4], 2.0))
+    assert (f[..., 4] == 0).all() and (f[..., 5] == 0).all()

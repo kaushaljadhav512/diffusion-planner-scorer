@@ -21,6 +21,16 @@ scalars [B, K, T, STEP_LANE_SCALARS] ("scalars" and "segments")
     "The lane under ego": among the polygons holding the centre, the one best aligned with ego's heading; if none
     holds it, the nearest polygon.
 
+raster ("raster" mode, speed experiment 2c): the same 14 scalars, but 0-6 are read from per-scene rasters instead of
+the exact polygon tests. Each scene gets a grid over the bounding box of all its candidates' corners (plus
+RASTER_MARGIN), at RASTER_RES metres (coarser if the box would exceed RASTER_MAX_CELLS). Each grid node stores the
+exact signed distance to the lane polygons (as 0-3, clipped at LANE_CLIP), the number of lane polygons holding it and
+the signed distance to the route-lane polygons (clipped at ROUTE_CLIP). Corners and centres sample the distances
+bilinearly (about +-0.1 m at 0.2 m cells) and the count at the nearest node. Feature 4 becomes the largest count over
+the four corners (the exact version counts lanes holding any corner), and 5 is "route distance < 0". Lanes farther
+than the clip distance from the box are skipped, which changes nothing after clipping. The grid's cost depends on the
+box, not on K. 7-13 are computed exactly as above.
+
 segments [B, K, T, M, SEGMENT_FEATURES], mask [B, K, T, M] ("segments" only; True = empty): the n_boundary boundary
 segments and the n_center centerline segments of the input lanes nearest to ego's centre (a segment joins two
 consecutive points of a polyline), empty beyond radius
@@ -40,13 +50,20 @@ import torch
 from diffusion_planner.scorer.analytic_metrics import HALF_LENGTH, HALF_WIDTH, LANE_MEAN_X, LANE_STD, \
     REAR_AXLE_TO_CENTER
 
-STEP_LANE_MODES = ("none", "scalars", "segments")
+STEP_LANE_MODES = ("none", "scalars", "segments", "raster")
 STEP_LANE_SCALARS = 14
 SEGMENT_FEATURES = 20
 RED = 2                     # index of red in the traffic light one-hot (nuPlan LaneSegmentTrafficLightData)
 ROUTE_MATCH = 0.5           # [m] a lane is on the route if its centerline is this close (mean over points) to a route lane
 # Corners of ego's box in its own frame (origin at the box centre): front-left, front-right, rear-left, rear-right
 CORNERS = ((HALF_LENGTH, HALF_WIDTH), (HALF_LENGTH, -HALF_WIDTH), (-HALF_LENGTH, HALF_WIDTH), (-HALF_LENGTH, -HALF_WIDTH))
+# Raster mode (see the module docstring)
+RASTER_RES = 0.2            # [m] grid spacing
+RASTER_MARGIN = 0.5         # [m] added around the corners' bounding box
+RASTER_MAX_CELLS = 200_000  # per scene; a larger box gets a coarser grid
+RASTER_CELL_CHUNK = 4096    # grid nodes tested at once
+LANE_CLIP = 4.0             # [m] features 0-3 clip at +-2 after / 2
+ROUTE_CLIP = 10.0           # [m] feature 6 clips at +-2 after / 5
 
 
 def scored_states(candidates: torch.Tensor, horizon: int) -> torch.Tensor:
@@ -102,6 +119,73 @@ def _signed_to_union(inside: torch.Tensor, edge: torch.Tensor) -> torch.Tensor:
     return torch.where(inside.any(1), -depth, edge.amin(1))
 
 
+def _prune_polygons(polygons: torch.Tensor, valid: torch.Tensor, lo: torch.Tensor, hi: torch.Tensor, reach: float):
+    """Keep the polygons whose bounding box comes within reach of [lo, hi] ([b, 2] each), packed first:
+    polygons [b, L, V, 2], valid [b, L] -> [b, L', V, 2], [b, L'] with L' the largest kept count (at least 1)."""
+    keep = valid & (polygons.amin(2) <= hi[:, None] + reach).all(-1) & (polygons.amax(2) >= lo[:, None] - reach).all(-1)
+    n = max(int(keep.sum(1).max()), 1)
+    order = keep.float().argsort(1, descending=True, stable=True)[:, :n]
+    V = polygons.shape[2]
+    return polygons.gather(1, order[..., None, None].expand(-1, -1, V, 2)), keep.gather(1, order)
+
+
+def _signed_field(points: torch.Tensor, polygons: torch.Tensor, valid: torch.Tensor, clip: float):
+    """points [b, Q, 2] -> signed distance to the union of the polygons [b, Q] (clipped at +-clip) and the number of
+    polygons holding each point [b, Q], RASTER_CELL_CHUNK points at a time."""
+    signed, count = [], []
+    for q in range(0, points.shape[1], RASTER_CELL_CHUNK):
+        inside, edge = _inside_and_edge(points[:, q:q + RASTER_CELL_CHUNK], polygons, valid)
+        signed.append(_signed_to_union(inside, edge).clamp(-clip, clip))
+        count.append(inside.sum(1).float())
+    return torch.cat(signed, 1), torch.cat(count, 1)
+
+
+def raster_fields(corners: torch.Tensor, centre: torch.Tensor, polygons: torch.Tensor, valid: torch.Tensor,
+                  route_polygons: torch.Tensor, route_valid: torch.Tensor):
+    """
+    Per-scene rasters for the raster mode.
+
+    Args:
+        corners [b, P, 4, 2], centre [b, P, 2]: the points to be sampled (they set each scene's box)
+        polygons [b, L, V, 2], valid [b, L]: lane polygons; route_polygons [b, R, V, 2], route_valid [b, R]
+
+    Returns:
+        field [b, 3, H, W]: lane signed distance [m], lane count, route signed distance [m] at the nodes
+        lo [b, 2]: position of node (0, 0) [m]; res [b]: node spacing [m]
+    """
+    b = corners.shape[0]
+    pts = torch.cat([corners.reshape(b, -1, 2), centre], dim=1)
+    lo = pts.amin(1) - RASTER_MARGIN
+    hi = pts.amax(1) + RASTER_MARGIN
+    size = hi - lo
+    res = torch.maximum(torch.full_like(size[:, 0], RASTER_RES), (size.prod(-1) / RASTER_MAX_CELLS).sqrt())
+    n = (size / res[:, None]).ceil().long() + 1                    # nodes along x, y per scene
+    W, H = int(n[:, 0].max()), int(n[:, 1].max())
+    jx = torch.arange(W, device=pts.device, dtype=pts.dtype)
+    iy = torch.arange(H, device=pts.device, dtype=pts.dtype)
+    nodes = torch.stack(torch.meshgrid(iy, jx, indexing="ij")[::-1], dim=-1)          # [H, W, 2] as (x, y) indices
+    nodes = lo[:, None, None] + nodes[None] * res[:, None, None, None]               # [b, H, W, 2]
+    nodes = nodes.reshape(b, H * W, 2)
+
+    lane_poly, lane_ok = _prune_polygons(polygons, valid, lo, hi, LANE_CLIP)
+    lane_signed, lane_count = _signed_field(nodes, lane_poly, lane_ok, LANE_CLIP)
+    route_poly, route_ok = _prune_polygons(route_polygons, route_valid, lo, hi, ROUTE_CLIP)
+    route_signed, _ = _signed_field(nodes, route_poly, route_ok, ROUTE_CLIP)
+    field = torch.stack([lane_signed, lane_count, route_signed], dim=1).view(b, 3, H, W)
+    return field, lo, res
+
+
+def sample_field(field: torch.Tensor, lo: torch.Tensor, res: torch.Tensor, points: torch.Tensor,
+                 mode: str = "bilinear") -> torch.Tensor:
+    """field [b, C, H, W] (from raster_fields), points [b, Q, 2] in metres -> [b, C, Q]."""
+    H, W = field.shape[-2:]
+    span = res[:, None] * points.new_tensor([max(W - 1, 1), max(H - 1, 1)])         # [b, 2]
+    grid = 2.0 * (points - lo[:, None]) / span[:, None] - 1.0                       # [b, Q, 2] in [-1, 1]
+    out = torch.nn.functional.grid_sample(field, grid[:, :, None], mode=mode, padding_mode="border",
+                                          align_corners=True)
+    return out[..., 0]
+
+
 def on_route(lanes: torch.Tensor, route_lanes: torch.Tensor) -> torch.Tensor:
     """[B, L] bool: the lane's centerline is within ROUTE_MATCH metres (mean over its points) of a route lane's."""
     center, _, _, valid = polylines(lanes)
@@ -114,7 +198,7 @@ def on_route(lanes: torch.Tensor, route_lanes: torch.Tensor) -> torch.Tensor:
 @torch.no_grad()
 def step_lane_features(inputs: Dict[str, torch.Tensor], candidates: torch.Tensor, horizon: int = 40,
                        segments: bool = False, n_boundary: int = 32, n_center: int = 4, radius: float = 10.0,
-                       chunk: int = 4) -> Dict[str, torch.Tensor]:
+                       chunk: int = 4, raster: bool = False) -> Dict[str, torch.Tensor]:
     """
     Args:
         inputs: normalized DP inputs with lanes [B, L, N, 12], lanes_speed_limit [B, L, 1], lanes_has_speed_limit
@@ -123,6 +207,7 @@ def step_lane_features(inputs: Dict[str, torch.Tensor], candidates: torch.Tensor
         segments: also return the nearest segments (see the module docstring)
         n_boundary, n_center, radius: segments kept per state, and the distance [m] beyond which they are empty
         chunk: samples processed at once (the largest intermediates are [chunk, L, K * T * 4, 2N])
+        raster: features 0-6 from per-scene rasters (the "raster" mode, see the module docstring)
 
     Returns:
         {"scalars": [B, K, T', STEP_LANE_SCALARS]} (T' = horizon + 1), plus "segments" [B, K, T', M, SEGMENT_FEATURES]
@@ -159,16 +244,28 @@ def step_lane_features(inputs: Dict[str, torch.Tensor], candidates: torch.Tensor
         P = K * T
         c, f, l, ok = centre[sl], fwd[sl], lft[sl], valid[sl]
 
-        # Corners against the lane polygons
-        inside, edge = _inside_and_edge(corners[sl].reshape(b, P * 4, 2), polygons[sl], ok)
-        signed = _signed_to_union(inside, edge).view(b, P, 4)
-        scalars[sl, :, 0:4] = (signed / 2.0).clamp(-2.0, 2.0)
-        scalars[sl, :, 4] = inside.view(b, L, P, 4).any(-1).sum(1).float() / 3.0
+        if raster:
+            # Corners and centre sampled from the scene's rasters
+            field, lo, res = raster_fields(corners[sl], c, polygons[sl], ok, route_polygons[sl], route_valid[sl])
+            pts = corners[sl].reshape(b, P * 4, 2)
+            signed = sample_field(field[:, 0:1], lo, res, pts)[:, 0].view(b, P, 4)
+            count = sample_field(field[:, 1:2], lo, res, pts, mode="nearest")[:, 0].view(b, P, 4)
+            route_signed = sample_field(field[:, 2:3], lo, res, c)[:, 0]
+            scalars[sl, :, 0:4] = (signed / 2.0).clamp(-2.0, 2.0)
+            scalars[sl, :, 4] = count.amax(-1) / 3.0
+            scalars[sl, :, 5] = (route_signed < 0).float()
+            scalars[sl, :, 6] = (route_signed / 5.0).clamp(-2.0, 2.0)
+        else:
+            # Corners against the lane polygons
+            inside, edge = _inside_and_edge(corners[sl].reshape(b, P * 4, 2), polygons[sl], ok)
+            signed = _signed_to_union(inside, edge).view(b, P, 4)
+            scalars[sl, :, 0:4] = (signed / 2.0).clamp(-2.0, 2.0)
+            scalars[sl, :, 4] = inside.view(b, L, P, 4).any(-1).sum(1).float() / 3.0
 
-        # Centre against the route-lane polygons
-        r_inside, r_edge = _inside_and_edge(c, route_polygons[sl], route_valid[sl])
-        scalars[sl, :, 5] = r_inside.any(1).float()
-        scalars[sl, :, 6] = (_signed_to_union(r_inside, r_edge) / 5.0).clamp(-2.0, 2.0)
+            # Centre against the route-lane polygons
+            r_inside, r_edge = _inside_and_edge(c, route_polygons[sl], route_valid[sl])
+            scalars[sl, :, 5] = r_inside.any(1).float()
+            scalars[sl, :, 6] = (_signed_to_union(r_inside, r_edge) / 5.0).clamp(-2.0, 2.0)
 
         # Centre against each lane: its polygon, both boundaries, its centerline
         c_inside, c_edge = _inside_and_edge(c, polygons[sl], ok)                 # [b, L, P]

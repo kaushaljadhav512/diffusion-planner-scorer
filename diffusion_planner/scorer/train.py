@@ -546,7 +546,8 @@ def parse_args(argv=None):
                     help="analytic loss: weight of the overshoot regression [m] (adds geom_head; 0 = off)")
     ap.add_argument("--step-lane", choices=STEP_LANE_MODES, default="none",
                     help="timestep arch: per-step local lane features added to each state's token (lane_features.py): "
-                         "none (w6), scalars (exact geometry), segments (scalars + pooled nearest lane segments)")
+                         "none (w6), scalars (exact geometry), segments (scalars + pooled nearest lane segments), "
+                         "raster (scalars with the corner and route distances read from per-scene rasters)")
     ap.add_argument("--init-from", default=None,
                     help="checkpoint (train.py best.pt / last.pt) to start from, e.g. an --analytic-only run")
     ap.add_argument("--progress-mode", choices=["pdm", "ep_cv"], default="pdm",

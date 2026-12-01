@@ -87,7 +87,8 @@ class Verifier(nn.Module):
             step_lane: timestep arch: per-step local lane features added to each state's token (lane_features.py,
                        train.py --step-lane). "none" (w6), "scalars" (exact geometry: signed corner distances, route,
                        lane under ego), "segments" (scalars plus an attention pool over the nearest lane segments,
-                       with the state's token as the query)
+                       with the state's token as the query), "raster" (scalars with the corner and route distances
+                       read from per-scene signed-distance rasters, speed experiment 2c)
             agg_tau: timestep arch: temperature of the smooth max over steps of the any-step failure logits,
                      tau * logsumexp_t(l_t / tau). 1 = plain logsumexp (S1, S1-EP); smaller tau sits closer to the
                      max and cuts the tau * log(41) offset, which matters once each step is trained on its own label
@@ -230,7 +231,8 @@ class Verifier(nn.Module):
         x = self.step_proj(self.step_features(candidates))                 # [B, K, H + 1, D]
         if self.step_lane == "none":
             return x + self.time_emb
-        lane = step_lane_features(inputs, candidates, HORIZON, segments=self.step_lane == "segments")
+        lane = step_lane_features(inputs, candidates, HORIZON, segments=self.step_lane == "segments",
+                                  raster=self.step_lane == "raster")
         tokens = x + self.time_emb + self.lane_scalar_proj(lane["scalars"])
         if self.step_lane == "segments":
             B, K, T, M = lane["segment_mask"].shape
