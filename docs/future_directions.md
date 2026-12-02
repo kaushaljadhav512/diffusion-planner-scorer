@@ -1,21 +1,22 @@
 # Future directions
 
-The experiment plan. Results tables live in [run_status.md](run_status.md); the model is in
-[verifier_architecture.md](verifier_architecture.md).
+The experiment plan as it ended, and future work. The project concluded on 2026-12-01: directions 1 and 2 are done,
+the two stretch directions were not started and are future work. Results tables live in [run_status.md](run_status.md);
+the model is in [verifier_architecture.md](verifier_architecture.md).
 
-Updated 2026-11-30. The best learned selector is `ps_safety` (S1-EP plus per-step collision and TTC labels; checkpoint
+Updated 2026-12-01. The best learned selector is `ps_safety` (S1-EP plus per-step collision and TTC labels; checkpoint
 in `results/verifier/ps_safety/`). On the full Test14-hard (272 scenarios, K = 16, 3 seeds) it scores 76.26 ± 0.53
 non-reactive, against PDM+SL's 75.90 and vanilla DP's 75.16, and 69.82 ± 0.91 reactive, against PDM+SL's 71.95. It
 selects in 4.3 ms per step with fast inference (7.7 ms before) against PDM+SL's 30.6 ms.
 
-The plan is two experiments and two stretch experiments. Nothing else is planned.
+The plan was two experiments and two stretch experiments.
 
 | # | Direction | Kind | Status |
 | --- | --- | --- | --- |
 | 1 | Speed optimization | main | done: 1, 2a and 4 are the default (fast inference), 4.1 / 4.3 / 5.2 ms selection at K = 4 / 16 / 64 in closed loop (was 6.6 / 7.7 / 16.8), same picks; 2b and 3 removed; 5 (no lane features) and 2c (raster) closed |
-| 2 | K ablation (number of candidates) | main | steps 2 and 3 done: `pdm_sl` 77.09 → 79.35 from K = 4 to 64, flat after 32; S1-EP falls to 75.27 at K = 64; `ps_safety` flat at about 77 (77.90 at K = 4, 76.97 at K = 64), ties `pdm_sl` at equal time |
-| 3 | Lane tokens in cross-attention | stretch | attention diagnostic done; retraining ablation not started |
-| 4 | Per-step agent scalars | stretch | designed, not started |
+| 2 | K ablation (number of candidates) | main | steps 2 and 3 done: `pdm_sl` 77.09 → 79.35 from K = 4 to 64, flat after 32; S1-EP falls to 75.27 at K = 64; `ps_safety` flat at about 77 (77.90 at K = 4, 76.97 at K = 64); with fast inference it is cheaper at every K than `pdm_sl` at K = 4 |
+| 3 | Lane tokens in cross-attention | stretch | future work: attention diagnostic done, retraining ablation not started |
+| 4 | Per-step agent scalars | stretch | future work: designed, not started |
 
 Closed-loop CLS decides every direction; offline regret and pair accuracy have misranked closed loop three times.
 Screen on Test14-hard-100 (non-reactive, seed 0), confirm with 3 seeds, and report final numbers on the full
@@ -88,7 +89,7 @@ which means different K. Questions:
 time (16.8 ms), `ps_safety` at K = 64 ties `pdm_sl` at K = 4 (76.97 vs 77.09). Tables in
 [run_status.md](run_status.md), "K ablation, step 3".
 
-**Next.**
+**Future work** (not done when the project concluded).
 
 1. Report CLS against selection ms per step, one curve per selector, using the clean timings from direction 1.
 2. Confirm the deciding points on the full Test14-hard (for example `ps_safety` at K = 64 against `pdm_sl` at K = 4

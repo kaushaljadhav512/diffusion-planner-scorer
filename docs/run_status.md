@@ -1,6 +1,7 @@
 # Learned verifier: status of runs
 
-Updated 2026-12-01. **Start here.** This page is the current state of the project and points to everything else.
+Updated 2026-12-01. **Start here.** The project concluded on 2026-12-01; this page is its final state and points to
+everything else. Conclusions and future work are near the end.
 
 Goal: a learned verifier that picks among Diffusion Planner's (DP's) K = 16 sampled candidates as well as rule-based
 PDM+SL selection, at a lower cost per step. Closed-loop score (CLS) in nuPlan simulation decides; offline regret has
@@ -28,7 +29,7 @@ The docs in this folder are the source of truth. Results tables live only on thi
 
 | Document | What it covers |
 | --- | --- |
-| [future_directions.md](future_directions.md) | the plan: speed optimization, K ablation, and two stretch experiments |
+| [future_directions.md](future_directions.md) | the final plan (speed optimization and K ablation, both done) and future work |
 | [speed_experiments.md](speed_experiments.md) | speed experiments 1–4: method, correctness checks, commands and result files (results are on this page) |
 | [verifier_architecture.md](verifier_architecture.md) | the model (w5 → w6 → S1 → S1-EP → `ps_safety`), how PDM computes each label, training, inference |
 | [s1_ep_architecture.md](s1_ep_architecture.md) | S1-EP's target, results and how to reproduce them |
@@ -412,7 +413,7 @@ candidate when candidates are scored against reactive IDM agents that respond to
   `near_multiple_vehicles` (0.022). The forked reactive agents reproduced the simulation's next step exactly on all
   526 steps.
 
-## What we learned (2026-11-25 to 11-30)
+## What we learned (2026-11-25 to 12-01)
 
 1. **Offline regret does not predict closed loop.** S1 halves random's regret offline but keeps only about 14% of
    PDM+SL's closed-loop gain; S1 with E at inference cuts regret 29% offline and gains nothing in closed loop.
@@ -445,17 +446,44 @@ candidate when candidates are scored against reactive IDM agents that respond to
 12. **The verifier relies on lane tokens in cross-attention**: layer 1 puts 84% of its attention on them, and hiding
     them at inference drops collision pair accuracy 0.804 → 0.745 (`scripts/diag/attn_diag.py`,
     `results/diag/attn_diag_ps_safety_seed0.json`). Whether a model trained without them needs them is open.
+13. **More candidates do not help a learned selector** (K ablation): `ps_safety` is flat from K = 4 to 64 and S1-EP
+    falls at K = 64, while `pdm_sl` gains up to K = 32.
+14. **Most of the selection time was around the network, not in it**: reusing the sampler's encoding, pruning lanes
+    and replaying the network as a CUDA graph cut selection from 7.7 to 4.3 ms at K = 16 and from 16.8 to 5.2 ms at
+    K = 64 with identical picks.
 
-## Next steps
+## Conclusions and future work (project concluded 2026-12-01)
 
-Details and gates in [future_directions.md](future_directions.md). Two experiments, two stretch:
+**Result.** `ps_safety`, a per-step transformer verifier trained on PDM+SL labels with progress against the ego's
+own speed and per-step collision and TTC labels, is the final learned selector. On the full Test14-hard (K = 16,
+3 seeds) it beats vanilla DP by 1.1 CLS in both modes (76.26 NR, 69.82 R), ties `pdm_sl` non-reactive (+0.36, inside
+seed noise) and trails it by 2.1 reactive. With fast inference it selects in 4.3 ms per step, against `pdm_sl`'s
+30.6 ms, using only information available at deployment.
 
-1. **Speed optimization:** done. Fast inference is the default: `ps_safety` selects in 4.1 / 4.3 / 5.2 ms at K = 4 /
-   16 / 64 in closed loop, with unchanged picks.
-2. **K ablation:** done for `first`, `pdm_sl`, S1-EP and `ps_safety` at K = 4–64; next, CLS against selection ms and
-   the deciding points on the full Test14-hard.
-3. Stretch: lane tokens in cross-attention (diagnostic done, retraining ablation next).
-4. Stretch: per-step agent scalars.
+**Main findings.**
+
+1. Closed-loop CLS is the only reliable judge: offline regret and pair accuracy misranked closed loop three times,
+   and Test14-hard-100 alone misled once ("What we learned", items 1 and 9).
+2. Defining progress against the ego's own speed (S1-EP) and supervising collision and TTC per step (`ps_safety`)
+   were the two changes that moved closed loop.
+3. The learned selector does not benefit from more candidates (K ablation, steps 2 and 3): `ps_safety` is flat at
+   about 77 from K = 4 to 64 on Test14-hard-100, while `pdm_sl` gains up to about K = 32. Its limit is how well it
+   ranks collision and TTC risk, not how many candidates it sees.
+4. Selection cost is nearly flat in K with fast inference (4.07 / 4.27 / 5.24 ms at K = 4 / 16 / 64, against
+   `pdm_sl`'s 16.8 / 30.6 / 88.3), so `ps_safety` at any K is cheaper than `pdm_sl` at K = 4. `ps_safety` at K = 4
+   (77.90) is its best mean at the lowest cost, but not significantly above K = 16.
+5. The lane features are worth their cost: removing them loses 3.7 CLS (speed experiment 5), and a retrained raster
+   version matches but brings no gain once lanes are pruned (2c).
+
+**Future work** (not done; details in [future_directions.md](future_directions.md)):
+
+- Per-step agent scalars, aimed at collision and TTC ranking: the likeliest route to the reactive gap and to gains
+  from larger K.
+- Lane tokens in cross-attention: retrain without them (the attention diagnostic shows the current model relies on
+  them).
+- K ablation follow-ups: score against selection time per selector, and the deciding comparisons (for example
+  `ps_safety` K = 4 against `pdm_sl` K = 4) on the full Test14-hard and reactive.
+- Optional offline check: regret and top-1 of `ps_safety`, PDM+SL and random when subsampling k of the 16 candidates.
 
 ## Where things live (aegis)
 
