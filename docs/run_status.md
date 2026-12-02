@@ -25,6 +25,7 @@ The docs in this folder are the source of truth. Results tables live only on thi
 | Document | What it covers |
 | --- | --- |
 | [future_directions.md](future_directions.md) | the plan: speed optimization, K ablation, and two stretch experiments |
+| [speed_experiments.md](speed_experiments.md) | speed experiments 1–4: method, correctness checks, commands and result files (results are on this page) |
 | [verifier_architecture.md](verifier_architecture.md) | the model (w5 → w6 → S1 → S1-EP → `ps_safety`), how PDM computes each label, training, inference |
 | [s1_ep_architecture.md](s1_ep_architecture.md) | S1-EP's target, results and how to reproduce them |
 | [s1_closed_loop_diagnosis.md](s1_closed_loop_diagnosis.md) | why S1 hits pedestrians |
@@ -160,6 +161,57 @@ samples; lowest-regret epoch):
 A per-step loss on all five metrics helps drivable ranking and hurts collision ranking; on collision and TTC alone it
 does the reverse.
 
+## Speed experiments 1–4: `ps_safety` (2026-11-30, cached scenes)
+
+Direction 1 of [future_directions.md](future_directions.md). **Retained: 1 + 2(a) + 4, with CPU route progress.**
+None of them changes a pick, so there are no new closed-loop runs. Method, correctness checks and commands are in
+[speed_experiments.md](speed_experiments.md).
+
+Setup: RTX 4090, PyTorch 2.0.0, batch 1, sampling seed 0, 50 cached scenes and 10 warmups per group, the three
+`ps_safety` checkpoints (training seeds 0–2). Each value is the mean over checkpoints of each checkpoint's median
+selection time. Every experiment is one session against its own baseline, so the savings must not be added across
+rows. These are selection times on cached scenes, not whole-planner or closed-loop timings; a clean closed-loop
+re-timing of the retained configuration is still to do.
+
+| Experiment | Baseline in the session | K | Baseline ms | With it ms | Saving | Checks | Decision |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1. Reuse the sampler's encoding | own encoder | 16 | 6.26 | 4.25 | 32.1% | 150/150 picks, logits identical | keep |
+| 2(a). Prune lanes near the plans | 1 | 16 | 4.31 | 4.19 | 2.7% | 300/300 features, logits, picks identical | keep |
+| | | 64 | 12.07 | 4.75 | 60.6% | | |
+| 2(b). `torch.compile` the lane geometry | 1 + 2(a) | 16 | — | — | — | failed: 1 of 112 logits outside 1e-5 | removed |
+| 3. Route progress on the GPU | 1 + 2(a) | 16 | 4.70 | 4.81 | −2.3% | 300/300 within 1e-5, picks identical | removed; CPU kept |
+| | | 64 | 4.83 | 4.72 | 2.4% | | |
+| 4. CUDA graph replay of the network | 1 + 2(a) | 16 | 4.18 | **3.59** | 14.1% | 300/300 logits bitwise identical | keep (opt-in) |
+| | | 64 | 4.69 | **4.53** | 3.3% | | |
+
+Isolated components (same sessions, mean of checkpoint medians):
+
+| Component | K | Before ms | After ms |
+| --- | --- | --- | --- |
+| Lane features, 2(a) | 16 | 2.36 | 1.82 |
+| | 64 | 9.50 | 2.16 |
+| Route progress, 3 (CPU → GPU) | 16 | 0.78 | 0.98 |
+| | 64 | 0.89 | 0.90 |
+| Verifier network, 4 | 16 | 1.00 | 0.44 |
+| | 64 | 1.01 | 0.82 |
+
+- With all retained, `ps_safety` selects in **3.59 ms at K = 16 and 4.53 ms at K = 64**, against 7.7 and 16.8 ms in
+  the closed-loop timing below (a different GPU, RTX 5080, and whole-planner conditions, so not a like-for-like
+  ratio).
+- Graph replay needs one preparation per checkpoint and K: 43.7–63.0 ms and about 9 MiB, repaid after roughly 80
+  selections at K = 16 and 320–430 at K = 64. It requires batch 1 and a fixed input signature.
+- The p90 improves in every group for 1, 2(a) and 4. 2(a) wins 140/150 pairs at K = 16 and 150/150 at K = 64; graph
+  replay wins all 300 pairs.
+- In simulation, encoding reuse is on by default; pruning needs `prune_lanes=True` on the selector, and graph
+  replay is not wired into the planner yet.
+- 2(b) stopped in the first warmup: features agreed to 8e-7, but one progress logit differed by 7.4e-5. The
+  selector replaces that logit with CPU progress and the pick matched, but the acceptance check was not relaxed.
+
+Files: `results/runtime_encoding_reuse_ps_safety_k16_repeat1.csv`, `results/runtime_lane_pruning{,_scenes}.csv`,
+`results/runtime_lane_compile_probe*`, `results/runtime_route_progress{,_scenes}.csv`,
+`results/runtime_cuda_graph{,_scenes,_preparation}.csv`, each with its log. An earlier S1-EP round of the same
+experiments is superseded by these runs.
+
 ## Speed (2026-11-28, clean)
 
 Single-worker closed-loop simulations on aegis (RTX 5080) with nothing else on the GPU or CPU, the same 10 scenarios
@@ -187,7 +239,8 @@ direction 1.
 - Breakdown (`results/runtime_selectors_micro.csv`, `scripts/bench_selectors.py`, 50 cached scenes): at K = 16 S1-EP's
   6.5 ms forward pass is 2.9 ms of per-step lane features and 2.2 ms of its own DP encoder pass; route progress adds
   0.7 ms on CPU. At K = 64 the lane features take 11.2 ms of 15.5. Passing the sampler's encoding to the selector
-  (not wired yet) saves about 2.2 ms; batching the lane features is the main remaining cost.
+  was estimated to save about 2.2 ms in that earlier breakdown; it measures 2.0 ms (see "Speed experiments 1–4"
+  above).
 - The older grid timings (`select_ms` in `results/selectors_test14-hard_*.csv`) come from many workers sharing one GPU
   and are not comparable: GPU work (the verifiers) queues behind other workers, PDM's CPU work mostly does not, so
   they showed S1-EP at 42.6 ms against `pdm_sl`'s 43.9.

@@ -207,6 +207,90 @@ def test_verifier_uses_precomputed_encoding(config, arch):
     assert torch.allclose(model(inputs, candidates, encoding=encoding), model(inputs, candidates), atol=1e-5)
 
 
+@pytest.mark.parametrize("mode", ["verifier", "ep_predicted", "ep_computed"])
+def test_selectors_reuse_verified_encoding_without_changing_picks(config, monkeypatch, mode):
+    from diffusion_planner.scorer.selectors import VerifierExpertProgressSelector, VerifierSelector
+
+    torch.manual_seed(5)
+    dp = Diffusion_Planner(config).eval()
+    model = Verifier(config, arch="timestep", step_lane="scalars").eval()
+    model.load_dp_weights(dp.state_dict())
+    monkeypatch.setattr(Verifier, "load", lambda *args, **kwargs: model)
+    if mode == "verifier":
+        selector = VerifierSelector("unused", "unused", device="cpu")
+    else:
+        selector = VerifierExpertProgressSelector("unused", "unused", device="cpu", raw_source=mode[3:])
+    selector.configure_sampler_encoder(dp.encoder)
+
+    inputs = _scene_inputs(config, batch=2)
+    candidates = torch.randn(2, K, 1, T, 4)
+    car = SimpleNamespace(rear_axle_velocity_2d=SimpleNamespace(x=5.0))
+    planner_input = SimpleNamespace(history=SimpleNamespace(current_state=[SimpleNamespace(dynamic_car_state=car)]))
+    context = SelectionContext(inputs=inputs, planner_input=planner_input)
+    calls = []
+    hook = model.encoder.register_forward_hook(lambda *args: calls.append(1))
+    try:
+        expected = selector.select(candidates, context)
+        assert len(calls) == 1
+        with torch.no_grad():
+            context.encoding = dp.encoder(inputs)["encoding"]
+        assert torch.equal(selector.select(candidates, context), expected)
+        assert len(calls) == 1  # reuse actually skips the verifier's encoder
+        selector._reuse_encoding = False
+        assert torch.equal(selector.select(candidates, context), expected)
+        assert len(calls) == 2  # explicit baseline switch recomputes it
+    finally:
+        hook.remove()
+
+
+@pytest.mark.parametrize("mismatch", ["weight", "buffer", "training"])
+def test_encoding_reuse_rejects_incompatible_encoder(config, monkeypatch, mismatch):
+    from diffusion_planner.scorer.selectors import VerifierSelector
+
+    dp = Diffusion_Planner(config).eval()
+    model = Verifier(config).eval()
+    model.load_dp_weights(dp.state_dict())
+    monkeypatch.setattr(Verifier, "load", lambda *args, **kwargs: model)
+    selector = VerifierSelector("unused", "unused", device="cpu")
+    selector.configure_sampler_encoder(dp.encoder)
+    if mismatch == "weight":
+        with torch.no_grad():
+            next(dp.encoder.parameters()).add_(1)
+    elif mismatch == "buffer":
+        dp.encoder.register_buffer("probe", torch.tensor(0))
+        model.encoder.register_buffer("probe", torch.tensor(1))
+    else:
+        dp.encoder.train()
+    with pytest.warns(UserWarning, match="encoder"):
+        selector.configure_sampler_encoder(dp.encoder)
+    assert not selector._encoding_verified
+
+    # A mismatch falls back to the verifier's own encoder instead of aborting the run
+    inputs = _scene_inputs(config, batch=1)
+    with torch.no_grad():
+        encoding = torch.zeros_like(model.encoder(inputs)["encoding"])
+    calls = []
+    hook = model.encoder.register_forward_hook(lambda *args: calls.append(1))
+    try:
+        selector.select(torch.randn(1, K, 1, T, 4), SelectionContext(inputs=inputs, encoding=encoding))
+    finally:
+        hook.remove()
+    assert len(calls) == 1
+
+
+def test_encoding_reuse_requires_weight_check(config, monkeypatch):
+    from diffusion_planner.scorer.selectors import VerifierSelector
+
+    model = Verifier(config).eval()
+    monkeypatch.setattr(Verifier, "load", lambda *args, **kwargs: model)
+    selector = VerifierSelector("unused", "unused", device="cpu")
+    inputs = _scene_inputs(config, batch=1)
+    with torch.no_grad():
+        encoding = model.encoder(inputs)["encoding"]
+    with pytest.raises(ValueError, match="configure_sampler_encoder"):
+        selector.select(torch.randn(1, K, 1, T, 4), SelectionContext(inputs=inputs, encoding=encoding))
+
+
 def test_timestep_step_features(config):
     from diffusion_planner.scorer.model import HORIZON, STEP_FEATURES
     model = Verifier(config, arch="timestep")

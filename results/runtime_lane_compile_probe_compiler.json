@@ -1,0 +1,59 @@
+{
+  "completed": false,
+  "failure": {
+    "location": "PSSafety0 K=16 iteration=0 scene=sg-one-north_1b3f926851c35f8f",
+    "message": "Tensor-likes are not close!\n\nMismatched elements: 1 / 112 (0.9%)\nGreatest absolute difference: 7.390975952148438e-05 at index (0, 4, 3) (up to 1e-05 allowed)\nGreatest relative difference: 1.2893050895110456e-05 at index (0, 4, 3) (up to 1e-05 allowed)",
+    "type": "AssertionError",
+    "max_feature_error": 8.046627044677734e-07,
+    "features_bitwise_equal": false,
+    "max_logit_error": 7.390975952148438e-05,
+    "logits_bitwise_equal": false,
+    "picks_match": true,
+    "eager_repeat_max_error": 0.0
+  },
+  "arguments": {
+    "ckpts": [
+      "PSSafety0=results/verifier/ps_safety/best.pt",
+      "PSSafety1=results/verifier/ps_safety/seed1/best.pt",
+      "PSSafety2=results/verifier/ps_safety/seed2/best.pt"
+    ],
+    "K": [
+      16,
+      64
+    ],
+    "num_scenes": 50,
+    "warmup": 10,
+    "seed": 0,
+    "cache_dir": "/home/teamj/neha/nuplan/cache/test_diversity",
+    "args_file": "/home/teamj/neha/diffusion-planner-scorer/checkpoints/args.json",
+    "dp_ckpt": "/home/teamj/neha/diffusion-planner-scorer/checkpoints/model.pth",
+    "out": "results/runtime_lane_compile_probe.csv"
+  },
+  "torch_version": "2.0.0+cu118",
+  "hardware": "NVIDIA GeForce RTX 4090",
+  "encoding_reuse": true,
+  "prune_lanes": true,
+  "progress_backend": "numpy",
+  "compiler": "inductor",
+  "fullgraph": true,
+  "dynamic": true,
+  "atol": 1e-05,
+  "rtol": 1e-05,
+  "exact_feature_columns": [
+    4,
+    5,
+    9,
+    10,
+    11
+  ],
+  "note": "Preparation includes a first compiled selection for each scene, including warmup. Backend time excludes Dynamo tracing; compiler disk caches may already exist. No preparation time is included in steady-state timings.",
+  "completed_groups": 0,
+  "measured_comparisons": 0,
+  "graphs": [
+    {
+      "graph": 1,
+      "backend_compile_s": 6.777321625006152
+    }
+  ],
+  "preparation_total_ms": 52247.38368400722
+}

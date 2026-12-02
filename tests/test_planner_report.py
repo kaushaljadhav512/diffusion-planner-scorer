@@ -47,3 +47,33 @@ def test_model_is_built_in_initialize_not_in_the_constructor(monkeypatch):
 
     planner.initialize(MagicMock())
     build.assert_called_once()
+
+
+def test_multisample_planner_passes_sampler_encoding_to_selector(monkeypatch):
+    import torch
+    from types import SimpleNamespace
+    from diffusion_planner.scorer import planner as multi_module
+
+    planner = MultiSampleDiffusionPlanner.__new__(MultiSampleDiffusionPlanner)
+    planner._planner, planner._K, planner._noise_scale, planner._steps = object(), 2, 1.5, 10
+    planner._scenario = None
+    planner._sampling_runtimes, planner._selection_runtimes = [], []
+    inputs = {"ego_current_state": torch.zeros(1, 10)}
+    planner.planner_input_to_model_inputs = lambda current_input: inputs
+    planner.observation_normalizer = lambda value: value
+    planner.outputs_to_trajectory = lambda outputs, history: outputs["prediction"]
+    candidates, encoding = torch.randn(1, 2, 1, 80, 4), torch.randn(1, 107, 192)
+    sample = MagicMock(return_value=(candidates, encoding))
+    monkeypatch.setattr(multi_module, "sample_candidates", sample)
+    monkeypatch.setattr(multi_module, "InterpolatedTrajectory", lambda trajectory: trajectory)
+    planner._selector = MagicMock()
+    planner._selector.select.return_value = torch.tensor([1])
+    current_input = SimpleNamespace(history=SimpleNamespace(ego_states=[]))
+
+    result = planner.compute_planner_trajectory(current_input)
+
+    assert sample.call_args.kwargs["return_encoding"] is True
+    context = planner._selector.select.call_args.args[1]
+    assert context.encoding is encoding and context.inputs is inputs
+    assert torch.equal(result, candidates[:, 1])
+    assert len(planner._sampling_runtimes) == len(planner._selection_runtimes) == 1
