@@ -1,0 +1,7 @@
+selector,checkpoint,K,scenarios,select_ms_median,select_ms_mean,sample_ms_median,run
+ps_safety,ps_safety/seed0,16,10,7.76,7.77,25.68,2026-11-30-23-54-18
+ps_safety_nolane,ps_safety_nolane/seed0,16,10,5.09,5.11,25.81,2026-11-30-23-58-02
+ps_safety_raster,ps_safety_raster/seed0,16,10,7.35,7.41,25.61,2026-12-01-00-01-36
+ps_safety,ps_safety/seed0,64,10,16.82,16.86,29.66,2026-12-01-00-05-12
+ps_safety_nolane,ps_safety_nolane/seed0,64,10,5.58,5.61,29.66,2026-12-01-00-09-09
+ps_safety_raster,ps_safety_raster/seed0,64,10,10.15,10.25,29.67,2026-12-01-00-12-48

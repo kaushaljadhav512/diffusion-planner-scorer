@@ -111,10 +111,52 @@ def on_route(lanes: torch.Tensor, route_lanes: torch.Tensor) -> torch.Tensor:
     return (gap.amin(-1) < ROUTE_MATCH) & valid
 
 
+def _scalar_lane_indices(lanes, route_lanes, centre, corners):
+    """Conservative lane/route indices for one scene's scalar features, in original order.
+
+    Keep polygons near the corners (distances saturate at 4 m), and every possible lane-under-ego winner.
+    A polygon's AABB distance is a lower bound on its boundary distance for an outside point. Distance to
+    any of its vertices is an upper bound. A lane can only be discarded from the nearest-lane search if its
+    lower bound exceeds the best vertex upper bound for *every* centre. Containing polygons have lower bound
+    zero and are retained, including overlapping lanes whose heading decides the winner. Sampling fewer
+    vertices loosens the upper bound (keeps more lanes), without changing correctness.
+    Route features saturate at 10 m and have no nearest-lane attributes to preserve.
+    """
+    def geometry(value):
+        _, left, right, valid = polylines(value[None])
+        polygon = torch.cat([left[0], right[0].flip(-2)], dim=-2)
+        return polygon, valid[0], polygon.amin(-2), polygon.amax(-2)
+
+    def near_box(points, low, high, margin):
+        # Include a small floating-point guard around the exact clipping radius.
+        qlo, qhi = points.amin(0) - margin - 1e-3, points.amax(0) + margin + 1e-3
+        return ((high >= qlo) & (low <= qhi)).all(-1)
+
+    polygon, valid, low, high = geometry(lanes)
+    vertices = polygon[:, ::4]  # actual boundary points, never artificial AABB corners
+    upper = torch.linalg.norm(centre[None, :, None] - vertices[:, None], dim=-1).amin(-1)
+    upper = upper.masked_fill(~valid[:, None], float("inf")).amin(0)
+    gap = torch.maximum(low[:, None] - centre[None], centre[None] - high[:, None]).clamp_min(0)
+    lower = torch.linalg.norm(gap, dim=-1)
+    can_choose = (lower <= upper[None] + 1e-3 + 1e-5 * upper[None]).any(-1)
+    keep = valid & (can_choose | near_box(corners.reshape(-1, 2), low, high, 4.0))
+
+    _, route_valid, route_low, route_high = geometry(route_lanes)
+    route_keep = route_valid & near_box(centre, route_low, route_high, 10.0)
+
+    def indices(mask):
+        idx = mask.nonzero(as_tuple=False).flatten()  # ordered: preserve argmax tie breaking
+        # Reductions need at least one slot. If all polygons were excluded, the first original polygon
+        # is either padding or far enough away that all affected distances are already saturated.
+        return idx if idx.numel() else torch.zeros(1, dtype=torch.long, device=mask.device)
+
+    return indices(keep), indices(route_keep)
+
+
 @torch.no_grad()
 def step_lane_features(inputs: Dict[str, torch.Tensor], candidates: torch.Tensor, horizon: int = 40,
                        segments: bool = False, n_boundary: int = 32, n_center: int = 4, radius: float = 10.0,
-                       chunk: int = 4) -> Dict[str, torch.Tensor]:
+                       chunk: int = 4, prune: bool = False) -> Dict[str, torch.Tensor]:
     """
     Args:
         inputs: normalized DP inputs with lanes [B, L, N, 12], lanes_speed_limit [B, L, 1], lanes_has_speed_limit
@@ -123,6 +165,8 @@ def step_lane_features(inputs: Dict[str, torch.Tensor], candidates: torch.Tensor
         segments: also return the nearest segments (see the module docstring)
         n_boundary, n_center, radius: segments kept per state, and the distance [m] beyond which they are empty
         chunk: samples processed at once (the largest intermediates are [chunk, L, K * T * 4, 2N])
+        prune: experimental scalar-only lane pruning (off by default). Includes bound calculation and
+               variable-size packing; B > 1 is processed one scene at a time. No input tensors are modified.
 
     Returns:
         {"scalars": [B, K, T', STEP_LANE_SCALARS]} (T' = horizon + 1), plus "segments" [B, K, T', M, SEGMENT_FEATURES]
@@ -136,6 +180,22 @@ def step_lane_features(inputs: Dict[str, torch.Tensor], candidates: torch.Tensor
     centre = states[..., :2].reshape(B, K * T, 2) + REAR_AXLE_TO_CENTER * fwd   # [B, P, 2]
     local = centre.new_tensor(CORNERS)                                          # [4, 2] in the state's frame
     corners = centre[:, :, None] + local[:, 0, None] * fwd[:, :, None] + local[:, 1, None] * lft[:, :, None]
+
+    if prune:
+        if segments:
+            raise ValueError("Lane pruning currently supports scalar features only")
+        outputs = []
+        for b in range(B):
+            lane_idx, route_idx = _scalar_lane_indices(
+                inputs["lanes"][b], inputs["route_lanes"][b], centre[b], corners[b])
+            scene = {key: value[b:b + 1] for key, value in inputs.items()}
+            for key in ("lanes", "lanes_speed_limit", "lanes_has_speed_limit"):
+                scene[key] = scene[key][:, lane_idx]
+            for key in ("route_lanes", "route_lanes_speed_limit", "route_lanes_has_speed_limit"):
+                if key in scene:
+                    scene[key] = scene[key][:, route_idx]
+            outputs.append(step_lane_features(scene, candidates[b:b + 1], horizon, chunk=chunk)["scalars"])
+        return {"scalars": torch.cat(outputs, dim=0)}
 
     center_l, left_l, right_l, valid = polylines(inputs["lanes"])               # [B, L, N, 2], [B, L]
     polygons = torch.cat([left_l, right_l.flip(-2)], dim=-2)                    # [B, L, 2N, 2]

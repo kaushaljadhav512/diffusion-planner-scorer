@@ -12,7 +12,7 @@ import torch
 from diffusion_planner.scorer import train as train_module
 from diffusion_planner.scorer.analytic_metrics import HALF_WIDTH, REAR_AXLE_TO_CENTER, corner_lane_distance_torch
 from diffusion_planner.scorer.lane_features import (
-    RED, SEGMENT_FEATURES, STEP_LANE_SCALARS, on_route, step_lane_features,
+    RED, SEGMENT_FEATURES, STEP_LANE_SCALARS, _scalar_lane_indices, on_route, step_lane_features,
 )
 from diffusion_planner.scorer.metrics import METRICS
 from diffusion_planner.scorer.model import HORIZON, Verifier
@@ -163,6 +163,84 @@ def test_verifier_step_lane_shapes_and_equivariance(config, mode):
 def test_step_lane_needs_timestep(config):
     with pytest.raises(AssertionError):
         Verifier(config, arch="plan", step_lane="scalars")
+
+
+@pytest.mark.parametrize("case", ["straight", "empty", "far", "curved", "clipping", "ties"])
+def test_pruned_scalar_features_are_exact(case):
+    inputs = _inputs(batch=2)
+    plans = _plans([0.0, 1.75, 9.0, 60.0], batch=2)
+    if case == "empty":
+        inputs["lanes"].zero_()
+        inputs["route_lanes"].zero_()
+    elif case == "far":
+        # No lane within a fixed 10 m cutoff: nearest-lane heading and attributes still matter.
+        inputs["lanes"][:, :2, :, 1] += 50.0
+        inputs["route_lanes"][:, :1, :, 1] += 50.0
+    elif case == "curved":
+        g = torch.Generator().manual_seed(27)
+        for key in ("lanes", "route_lanes"):
+            v = inputs[key]
+            inputs[key] = v + torch.randn(v.shape, generator=g) * 0.03 * (v != 0)
+        plans[..., 1] += torch.linspace(-1, 3, 80)
+        plans[..., 2:4] = torch.tensor([0.9, 0.1])
+    elif case == "clipping":
+        plans = _plans([5.25 + HALF_WIDTH + 4.0, 5.25 + HALF_WIDTH + 4.001,
+                        5.25 + 10.0, 5.25 + 10.001], batch=2)
+    elif case == "ties":
+        inputs["lanes"][:, 1] = inputs["lanes"][:, 0]
+        # Identical geometry but distinct speeds: preserve original lane-order tie breaking.
+        inputs["lanes_speed_limit"][:, 0] = 0.2
+        inputs["lanes_speed_limit"][:, 1] = 0.8
+    # Different lane counts and route padding within the same batch.
+    inputs["lanes"][1, 1:] = 0
+    inputs["route_lanes"][1] = 0
+    original = {k: v.clone() for k, v in inputs.items()}
+    dense = step_lane_features(inputs, plans)["scalars"]
+    pruned = step_lane_features(inputs, plans, prune=True)["scalars"]
+    assert torch.isfinite(pruned).all()
+    torch.testing.assert_close(pruned, dense, rtol=0, atol=0)
+    assert all(torch.equal(v, original[k]) for k, v in inputs.items())
+
+
+def test_pruning_removes_far_valid_lanes_and_preserves_full_features():
+    inputs = _inputs()
+    inputs["lanes"] = _straight_lanes(1, 70, 20, centers_y=tuple(3.5 * i for i in range(70)))
+    centre = torch.tensor([[0.0, 0.0], [20.0, 0.0]])
+    corners = centre[:, None] + torch.tensor([[2.6, 1.15], [2.6, -1.15], [-2.6, 1.15], [-2.6, -1.15]])
+    idx, _ = _scalar_lane_indices(inputs["lanes"][0], inputs["route_lanes"][0], centre, corners)
+    assert 0 < len(idx) < 70  # tests real pruning, not simply returning the dense implementation
+    plans = _plans([0.0, 0.5])
+    torch.testing.assert_close(step_lane_features(inputs, plans, prune=True)["scalars"],
+                               step_lane_features(inputs, plans)["scalars"], rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("yaw", [0.0, math.pi])
+def test_pruning_keeps_overlapping_lanes_for_heading_selection(yaw):
+    inputs = _inputs()
+    inputs["lanes"][:, 1] = inputs["lanes"][:, 0].flip(-2)
+    inputs["lanes_speed_limit"][:, 1] = 0.8
+    plans = _plans([0.0], yaw=yaw)
+    torch.testing.assert_close(step_lane_features(inputs, plans, prune=True)["scalars"],
+                               step_lane_features(inputs, plans)["scalars"], rtol=0, atol=0)
+
+
+def test_pruning_rejects_segment_features():
+    with pytest.raises(ValueError, match="scalar"):
+        step_lane_features(_inputs(), _plans([0.0]), prune=True, segments=True)
+
+
+def test_verifier_pruning_preserves_logits_and_checkpoint_config(config):
+    torch.manual_seed(8)
+    model = Verifier(config, arch="timestep", step_lane="scalars").eval()
+    inputs = _scene_inputs(config, batch=2)
+    inputs.update(_inputs(batch=2))
+    plans = _plans([0.0, 3.5, 30.0], batch=2)
+    with torch.no_grad():
+        original = model(inputs, plans)
+        model.prune_lanes = True
+        pruned = model(inputs, plans)
+    torch.testing.assert_close(pruned, original, atol=1e-5, rtol=1e-5)
+    assert "prune_lanes" not in model.hparams
 
 
 @pytest.mark.parametrize("mode", ["scalars", "segments"])

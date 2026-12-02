@@ -1,0 +1,18 @@
+[cuda-graph] 50 scenes, K=[16, 64], NVIDIA GeForce RTX 4090; encoding reuse + pruning ON, CPU progress retained, lane compilation OFF
+/home/teamj/miniconda3/envs/diffusion_planner/lib/python3.9/site-packages/torch/nn/modules/activation.py:1144: UserWarning: Converting mask without torch.bool dtype to bool; this will negatively affect performance. Prefer to use a boolean mask directly. (Triggered internally at ../aten/src/ATen/native/transformers/attention.cpp:150.)
+  return torch._native_multi_head_attention(
+[cuda-graph] PSSafety0 K=16: prepared graph in 46.7 ms
+/home/teamj/miniconda3/envs/diffusion_planner/lib/python3.9/site-packages/torch/nn/modules/activation.py:1144: UserWarning: Converting mask without torch.bool dtype to bool; this will negatively affect performance. Prefer to use a boolean mask directly. (Triggered internally at ../aten/src/ATen/native/transformers/attention.cpp:150.)
+  return torch._native_multi_head_attention(
+[cuda-graph] PSSafety0 K=16: logits/aux/picks 50/50 pass; max logit error 0; network 1.004 -> 0.438 ms; select 4.274 -> 3.650 ms (1.171x)
+[cuda-graph] PSSafety1 K=16: prepared graph in 43.7 ms
+[cuda-graph] PSSafety1 K=16: logits/aux/picks 50/50 pass; max logit error 0; network 1.004 -> 0.438 ms; select 4.161 -> 3.591 ms (1.159x)
+[cuda-graph] PSSafety2 K=16: prepared graph in 44.4 ms
+[cuda-graph] PSSafety2 K=16: logits/aux/picks 50/50 pass; max logit error 0; network 0.993 -> 0.437 ms; select 4.105 -> 3.537 ms (1.161x)
+[cuda-graph] PSSafety0 K=64: prepared graph in 46.8 ms
+[cuda-graph] PSSafety0 K=64: logits/aux/picks 50/50 pass; max logit error 0; network 1.012 -> 0.818 ms; select 4.614 -> 4.482 ms (1.029x)
+[cuda-graph] PSSafety1 K=64: prepared graph in 63.0 ms
+[cuda-graph] PSSafety1 K=64: logits/aux/picks 50/50 pass; max logit error 0; network 1.015 -> 0.824 ms; select 4.726 -> 4.551 ms (1.038x)
+[cuda-graph] PSSafety2 K=64: prepared graph in 62.6 ms
+[cuda-graph] PSSafety2 K=64: logits/aux/picks 50/50 pass; max logit error 0; network 1.018 -> 0.814 ms; select 4.722 -> 4.558 ms (1.036x)
+[cuda-graph] wrote results/runtime_cuda_graph.csv, _scenes.csv, _preparation.csv and _status.json

@@ -1,0 +1,34 @@
+{
+  "completed": true,
+  "failure": null,
+  "arguments": {
+    "ckpts": [
+      "PSSafety0=results/verifier/ps_safety/best.pt",
+      "PSSafety1=results/verifier/ps_safety/seed1/best.pt",
+      "PSSafety2=results/verifier/ps_safety/seed2/best.pt"
+    ],
+    "K": [
+      16,
+      64
+    ],
+    "num_scenes": 50,
+    "warmup": 10,
+    "seed": 0,
+    "cache_dir": "/home/teamj/neha/nuplan/cache/test_diversity",
+    "args_file": "/home/teamj/neha/diffusion-planner-scorer/checkpoints/args.json",
+    "dp_ckpt": "/home/teamj/neha/diffusion-planner-scorer/checkpoints/model.pth",
+    "device": "cuda",
+    "out": "results/runtime_route_progress.csv"
+  },
+  "hardware": "NVIDIA GeForce RTX 4090",
+  "torch_version": "2.0.0+cu118",
+  "encoding_reuse": true,
+  "prune_lanes": true,
+  "compile_lanes": false,
+  "cuda_graph": false,
+  "atol": 1e-05,
+  "rtol": 1e-05,
+  "note": "Progress checks use float32 values consumed by the selector. Geometry/cumsum use float32; endpoint projections use float64. All construction and transfers are timed.",
+  "completed_groups": 6,
+  "measured_comparisons": 300
+}
