@@ -4,7 +4,7 @@ CMU 11-785 course project. The project proposal is in [`docs/IDL_Project_proposa
 
 This repository is built on [Diffusion-Planner](https://github.com/ZhengYinan-AIR/Diffusion-Planner) (Zheng et al., ICLR 2025), starting from upstream commit `a3a621f`. The upstream README is kept as [`UPSTREAM_README.md`](UPSTREAM_README.md). All credit for the base planner belongs to its authors; this repository is private and for coursework only.
 
-**Project status:** the final learned selector is `ps_safety`, a per-step transformer verifier that picks among 16 Diffusion Planner samples. On the full Test14-hard it scores 76.26 non-reactive and 69.82 reactive (3 seeds), against 75.16 / 68.73 for vanilla Diffusion Planner, and selects in 7.7 ms per step against 30.6 ms for rule-based PDM selection. Results, plan and docs start at [`docs/run_status.md`](docs/run_status.md).
+**Project status:** the final learned selector is `ps_safety`, a per-step transformer verifier that picks among 16 Diffusion Planner samples. On the full Test14-hard it scores 76.26 non-reactive and 69.82 reactive (3 seeds), against 75.16 / 68.73 for vanilla Diffusion Planner, and selects in 4.3 ms per step against 30.6 ms for rule-based PDM selection. Results, plan and docs start at [`docs/run_status.md`](docs/run_status.md).
 
 ## Demo
 
@@ -144,7 +144,7 @@ K=16 NOISE=1.5 SEED=0 SELECTOR=pdm_sl bash scripts/run_sim.sh dp_k test14-hard n
 K=16 NOISE=0.5 SEED=0 SELECTOR=first  bash scripts/run_sim.sh dp_k test14-hard nr
 python scripts/summarize_results.py --split test14-hard
 ```
-Repeat with `SEED=1` and `SEED=2` for the 3-seed means. `scripts/batches/run_scaleout.sh` runs the whole grid. Expected (3 seeds, CLS): `ps_safety` 76.26 NR / 69.82 R, `pdm_sl` 75.90 / 71.95, vanilla 75.16 / 68.73. Selection takes 7.7 ms per step for `ps_safety` and 30.6 ms for `pdm_sl` (`docs/run_status.md`, "Speed").
+Repeat with `SEED=1` and `SEED=2` for the 3-seed means. `scripts/batches/run_scaleout.sh` runs the whole grid. Expected (3 seeds, CLS): `ps_safety` 76.26 NR / 69.82 R, `pdm_sl` 75.90 / 71.95, vanilla 75.16 / 68.73. Selection takes 4.3 ms per step for `ps_safety` and 30.6 ms for `pdm_sl` (`docs/run_status.md`, "Speed: `ps_safety` with fast inference"). The learned selectors run with fast inference by default (encoding reuse, lane pruning and CUDA graph replay, same picks); `VERIFIER_FAST=0` runs the plain path, which selected in 7.7 ms.
 
 **Train** (needs a nuPlan train-split archive under `nuplan-v1.1/trainval/` and a GPU; about 2.5 h for the labels, then the two sidecars on CPU, then 2.3 h of training per seed):
 ```bash

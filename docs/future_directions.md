@@ -6,13 +6,13 @@ The experiment plan. Results tables live in [run_status.md](run_status.md); the 
 Updated 2026-11-30. The best learned selector is `ps_safety` (S1-EP plus per-step collision and TTC labels; checkpoint
 in `results/verifier/ps_safety/`). On the full Test14-hard (272 scenarios, K = 16, 3 seeds) it scores 76.26 ± 0.53
 non-reactive, against PDM+SL's 75.90 and vanilla DP's 75.16, and 69.82 ± 0.91 reactive, against PDM+SL's 71.95. It
-selects in 7.7 ms per step against PDM+SL's 30.6 ms.
+selects in 4.3 ms per step with fast inference (7.7 ms before) against PDM+SL's 30.6 ms.
 
 The plan is two experiments and two stretch experiments. Nothing else is planned.
 
 | # | Direction | Kind | Status |
 | --- | --- | --- | --- |
-| 1 | Speed optimization | main | 1, 2a and 4 merged: 3.59 / 4.53 ms selection at K = 16 / 64 (cached scenes); 2b and 3 removed; 5 (no lane features) closed at 75.92 CLS; 2c (raster) closed, not merged: 78.11 ± 0.13 CLS, 7.35 / 10.15 ms; closed-loop re-timing next |
+| 1 | Speed optimization | main | done: 1, 2a and 4 are the default (fast inference), 4.1 / 4.3 / 5.2 ms selection at K = 4 / 16 / 64 in closed loop (was 6.6 / 7.7 / 16.8), same picks; 2b and 3 removed; 5 (no lane features) and 2c (raster) closed |
 | 2 | K ablation (number of candidates) | main | steps 2 and 3 done: `pdm_sl` 77.09 → 79.35 from K = 4 to 64, flat after 32; S1-EP falls to 75.27 at K = 64; `ps_safety` flat at about 77 (77.90 at K = 4, 76.97 at K = 64), ties `pdm_sl` at equal time |
 | 3 | Lane tokens in cross-attention | stretch | attention diagnostic done; retraining ablation not started |
 | 4 | Per-step agent scalars | stretch | designed, not started |
@@ -54,9 +54,10 @@ With 1–4, `ps_safety` would select in about 3 ms per step (estimate, unmeasure
 [run_status.md](run_status.md), "Speed experiments 1–4"): 3.59 ms at K = 16 and 4.53 ms at K = 64 on cached scenes.
 2b failed its correctness check and 3 gave no consistent gain; both were removed. 5 (no lane features) and 2c
 (raster, needs retraining) are closed; 2c matched `ps_safety` but 2a already removes most of the K = 64 lane cost
-without retraining. Remaining: a clean closed-loop re-timing of `ps_safety` with 1 + 2a + 4 at K = 4, 16 and 64 on
-an otherwise idle GPU. The scale-out batch runs logged 36 ms per selection in reactive mode, against 7.7 ms clean;
-the re-timing should explain that.
+without retraining. The clean closed-loop re-timing (2026-12-01, [run_status.md](run_status.md), "Speed: `ps_safety`
+with fast inference") gives 4.07 / 4.27 / 5.24 ms at K = 4 / 16 / 64, from 6.6 / 7.7 / 16.8, with identical picks;
+fast inference is now the default (`VERIFIER_FAST=0` for the plain path). The 36 ms per selection logged in the
+reactive scale-out batch came from many workers sharing one GPU and is not a per-step cost.
 
 ## 2. K ablation: number of candidates
 
