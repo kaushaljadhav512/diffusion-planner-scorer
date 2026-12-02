@@ -1,4 +1,5 @@
 """Experiment 4: fixed-shape graph replay must refresh inputs and preserve normal output ownership."""
+import numpy as np
 import pytest
 import torch
 
@@ -90,3 +91,44 @@ def test_graph_refreshes_inputs_preserves_outputs_and_rejects_signature_changes(
         model.eval()
     with pytest.raises(ValueError, match="gradients disabled"):
         runner(*args)
+
+
+def _selectors(monkeypatch, device, **fast):
+    """A plain VerifierSelector and one with the given speed options, each on its own copy of the same model."""
+    import copy
+    from types import SimpleNamespace
+    from diffusion_planner.scorer.selectors import SelectionContext, VerifierExpertProgressSelector
+
+    model, inputs, plans = _fixture(device)
+    model.prune_lanes = False
+    models = iter([model, copy.deepcopy(model)])
+    monkeypatch.setattr(Verifier, "load", lambda *args, **kwargs: next(models))
+    plain = VerifierExpertProgressSelector("unused", "unused", device=device)
+    faster = VerifierExpertProgressSelector("unused", "unused", device=device, **fast)
+    car = SimpleNamespace(rear_axle_velocity_2d=SimpleNamespace(x=5.0))
+    planner_input = SimpleNamespace(history=SimpleNamespace(current_state=[SimpleNamespace(dynamic_car_state=car)]))
+    context = SelectionContext(inputs=inputs, planner_input=planner_input)
+    return plain, faster, plans, context
+
+
+def test_selector_cuda_graph_is_a_no_op_on_cpu(monkeypatch):
+    plain, faster, plans, context = _selectors(monkeypatch, "cpu", prune_lanes=True, cuda_graph=True)
+    candidates = plans[:, :, None]                                          # [B, K, P = 1, T, 4]
+    faster.prepare(candidates, context)
+    assert faster._model.timestep_runner is None and faster.preparation is None
+    assert torch.equal(faster.select(candidates, context), plain.select(candidates, context))
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+def test_selector_with_pruning_and_graph_matches_plain_selector(monkeypatch):
+    plain, faster, plans, context = _selectors(monkeypatch, "cuda", prune_lanes=True, cuda_graph=True)
+    candidates = plans[:, :, None]
+    faster.prepare(candidates, context)
+    assert faster._model.timestep_runner is not None and faster.preparation["K"] == plans.shape[1]
+    torch.manual_seed(3)
+    for step in range(5):                                                   # later steps: new plans, same shapes
+        step_candidates = candidates + 0.3 * step * torch.randn_like(candidates)
+        step_candidates[..., 2:] = candidates[..., 2:]                      # keep valid headings
+        expected = plain.select(step_candidates, context)
+        assert torch.equal(faster.select(step_candidates, context), expected)
+        np.testing.assert_allclose(faster.last_scores, plain.last_scores, atol=1e-5, rtol=1e-5)

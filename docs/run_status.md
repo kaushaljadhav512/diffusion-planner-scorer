@@ -1,6 +1,6 @@
 # Learned verifier: status of runs
 
-Updated 2026-11-30. **Start here.** This page is the current state of the project and points to everything else.
+Updated 2026-12-01. **Start here.** This page is the current state of the project and points to everything else.
 
 Goal: a learned verifier that picks among Diffusion Planner's (DP's) K = 16 sampled candidates as well as rule-based
 PDM+SL selection, at a lower cost per step. Closed-loop score (CLS) in nuPlan simulation decides; offline regret has
@@ -13,10 +13,14 @@ seeds in `results/verifier/ps_safety/`). Final numbers are on the full Test14-ha
 | --- | --- | --- | --- |
 | vanilla DP | 75.16 ± 0.26 | 68.73 ± 0.11 | 0.02 |
 | `pdm_sl` | 75.90 ± 0.20 | **71.95 ± 0.53** | 30.6 |
-| **`ps_safety`** | **76.26 ± 0.53** | 69.82 ± 0.91 | 7.7 |
+| **`ps_safety`** | **76.26 ± 0.53** | 69.82 ± 0.91 | 4.3 |
 
-`ps_safety` beats vanilla DP by 1.1 in both modes, ties `pdm_sl` non-reactive (+0.36, inside seed noise) at a quarter
+`ps_safety` beats vanilla DP by 1.1 in both modes, ties `pdm_sl` non-reactive (+0.36, inside seed noise) at a seventh
 of its selection time, and trails it by 2.1 reactive. Test14-hard-100 is the screening split; details below.
+
+Selection time is with fast inference (encoding reuse, lane pruning and CUDA graph replay), the default since
+2026-12-01. It changes no pick, so the scores above, measured before it, still hold: see "Speed: `ps_safety` with fast
+inference".
 
 ## Documents
 
@@ -263,6 +267,31 @@ Files: `results/runtime_encoding_reuse_ps_safety_k16_repeat1.csv`, `results/runt
 `results/runtime_cuda_graph{,_scenes,_preparation}.csv`, each with its log. An earlier S1-EP round of the same
 experiments is superseded by these runs.
 
+## Speed: `ps_safety` with fast inference (2026-12-01, clean)
+
+Speed experiments 1 + 2a + 4 in closed loop (`VERIFIER_FAST=1`, the default in `scripts/run_sim.sh`; `VERIFIER_FAST=0`
+runs the plain path). Same setup as "Speed" below: aegis (RTX 5080), single worker, idle GPU, the same 10 scenarios,
+NR, noise 1.5, seed 0, medians over scenarios of each scenario's median (`results/runtime_ps_safety_fast.csv`). The
+CUDA graph is captured once per scenario (about 50 ms) before the first timed step. "Encoding reuse only" is the
+plain path since PR #2 merged; "before" is the 2026-11-28 timing below.
+
+| `ps_safety`, ms per step | Select, K = 4 | Select, K = 16 | Select, K = 64 | Whole step, K = 16 | Whole step, K = 64 |
+| --- | --- | --- | --- | --- | --- |
+| Before (no speed-ups) | 6.6 | 7.7 | 16.8 | 73.4 | |
+| Encoding reuse only | 4.28 | 5.27 | 14.32 | 71.3 | 84.7 |
+| **Fast inference** | **4.07** | **4.27** | **5.24** | **70.2** | **75.8** |
+| `pdm_sl` | 16.8 | 30.6 | 88.3 | 98.8 | |
+| Fast speed-up over before | 1.6× | 1.8× | 3.2× | 3.2 ms saved | |
+| Fast speed-up over `pdm_sl` | 4.1× | **7.2×** | **16.9×** | 28.6 ms saved | |
+
+- Same picks: in these runs the per-scenario scores of plain and fast are identical at every K. On Test14-hard-100
+  (K = 16, seed 0) fast inference reproduces `ps_safety`'s run from 2026-11-29 exactly: 79.64 NR, every scenario's
+  score identical, and reactive likewise (67.89 R, every scenario identical; run `dp_k16_verifier_ep_cv_ps_safety_fastcheck_noise1.5`).
+- Only selection gets faster. DP sampling (25.8 ms at K = 16, 29.9 at K = 64) and the rest of the planner step are
+  unchanged, so the whole step drops by 3.2 ms at K = 16 (against before) and 8.9 ms at K = 64 (against encoding reuse
+  only).
+- Lane pruning carries the K = 64 gain (14.3 → 5.2 ms); at K = 4 and 16 most of the gain is encoding reuse.
+
 ## Speed (2026-11-28, clean)
 
 Single-worker closed-loop simulations on aegis (RTX 5080) with nothing else on the GPU or CPU, the same 10 scenarios
@@ -421,8 +450,8 @@ candidate when candidates are scored against reactive IDM agents that respond to
 
 Details and gates in [future_directions.md](future_directions.md). Two experiments, two stretch:
 
-1. **Speed optimization:** experiments 1, 2a and 4 merged (3.59 / 4.53 ms at K = 16 / 64, cached scenes); next a
-   clean closed-loop re-timing of `ps_safety` with them at K = 4 / 16 / 64.
+1. **Speed optimization:** done. Fast inference is the default: `ps_safety` selects in 4.1 / 4.3 / 5.2 ms at K = 4 /
+   16 / 64 in closed loop, with unchanged picks.
 2. **K ablation:** done for `first`, `pdm_sl`, S1-EP and `ps_safety` at K = 4–64; next, CLS against selection ms and
    the deciding points on the full Test14-hard.
 3. Stretch: lane tokens in cross-attention (diagnostic done, retraining ablation next).

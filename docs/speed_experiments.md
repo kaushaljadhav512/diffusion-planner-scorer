@@ -11,8 +11,13 @@ picks. This page covers how each experiment works, how it was checked and how to
 | Experiment | Where | Default |
 | --- | --- | --- |
 | 1. Encoding reuse | `VerifierSelector(reuse_encoding=True)`; `sample_candidates(..., return_encoding=True)` passes the encoding through `SelectionContext.encoding` | on |
-| 2(a). Lane pruning | `VerifierSelector(prune_lanes=True)`, which sets `Verifier.prune_lanes`; `step_lane_features(..., prune=True)` | off |
-| 4. CUDA graph replay | build `CudaGraphTimestepNetwork(model)`, call `prepare(memory, mask, candidates, scalars)` and set `model.timestep_runner`; not wired into the planner | off |
+| 2(a). Lane pruning | `VerifierSelector(prune_lanes=True)`, which sets `Verifier.prune_lanes`; `step_lane_features(..., prune=True)` | on in simulation |
+| 4. CUDA graph replay | `VerifierSelector(cuda_graph=True)`: the planner calls `selector.prepare` on a scenario's first step, outside the timing, which captures the graph and sets `model.timestep_runner` | on in simulation |
+
+In simulation `scripts/run_sim.sh` turns on 2(a) and 4 for the learned selectors (`VERIFIER_FAST=1`, the default);
+`VERIFIER_FAST=0` runs the plain path and tags the run `_slow`. The constructor defaults stay off, so the benchmarks
+and tests choose explicitly. Closed-loop timing and the same-picks check are in [run_status.md](run_status.md),
+"Speed: `ps_safety` with fast inference".
 
 Encoding reuse checks once per scenario, in `planner.initialize`, that the sampler's and the verifier's encoders have
 identical weights and buffers and are both in eval mode. On a mismatch it warns and the verifier runs its own encoder.

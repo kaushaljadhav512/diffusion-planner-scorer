@@ -66,6 +66,7 @@ class MultiSampleDiffusionPlanner(DiffusionPlanner):
         self._steps = steps
         self._seed = seed
 
+        self._selector_prepared = False
         self._sampling_runtimes: List[float] = []
         self._selection_runtimes: List[float] = []
 
@@ -82,6 +83,7 @@ class MultiSampleDiffusionPlanner(DiffusionPlanner):
         super().initialize(initialization)
         self._selector.initialize(initialization)
         self._selector.configure_sampler_encoder(self._planner.encoder)
+        self._selector_prepared = False
         # Seed per scenario so a scenario's samples do not depend on what the worker ran before it
         if self._seed is not None:
             torch.manual_seed(self._seed)
@@ -99,11 +101,16 @@ class MultiSampleDiffusionPlanner(DiffusionPlanner):
             self._planner, inputs, self._K, self._noise_scale, self._steps, return_encoding=True)
         self._sampling_runtimes.append(_elapsed(start, candidates))
 
-        start = time.perf_counter()
         context = SelectionContext(
             inputs=inputs, planner_input=current_input, scenario=self._scenario, noise_scale=self._noise_scale,
             encoding=encoding,
         )
+        if not self._selector_prepared:
+            # One-off setup (CUDA graph capture), kept out of the per-step selection timing
+            self._selector.prepare(candidates, context)
+            self._selector_prepared = True
+
+        start = time.perf_counter()
         indices = self._selector.select(candidates, context)
         self._selection_runtimes.append(_elapsed(start, indices))
 

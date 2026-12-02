@@ -40,6 +40,10 @@ class AbstractSelector(ABC):
         """Called after loading the sampler; learned selectors check whether its encoding can be reused."""
         pass
 
+    def prepare(self, candidates: torch.Tensor, context: SelectionContext) -> None:
+        """Called once per scenario with the first step's inputs, before the timed select (e.g. CUDA graph capture)."""
+        pass
+
     @abstractmethod
     def select(self, candidates: torch.Tensor, context: SelectionContext) -> torch.Tensor:
         """
@@ -318,7 +322,7 @@ class VerifierSelector(AbstractSelector):
     """
 
     def __init__(self, ckpt_path: str, args_file: str, device: str = "cuda", reuse_encoding: bool = True,
-                 prune_lanes: bool = False):
+                 prune_lanes: bool = False, cuda_graph: bool = False):
         from diffusion_planner.scorer.model import Verifier
 
         if device.startswith("cuda") and not torch.cuda.is_available():
@@ -331,6 +335,11 @@ class VerifierSelector(AbstractSelector):
         self._reuse_encoding = reuse_encoding
         self._encoding_verified = False
         self._encoding_mismatch = False
+        # Speed experiment 4: replay the timestep network as a CUDA graph (captured in prepare, outside the timing)
+        self._cuda_graph = cuda_graph and device.startswith("cuda")
+        if self._cuda_graph and (self._model.arch != "timestep" or self._model.step_lane != "scalars"):
+            raise ValueError("CUDA graph replay needs a verifier with arch=timestep and step_lane=scalars")
+        self.preparation: Optional[Dict] = None
 
     def configure_sampler_encoder(self, encoder: torch.nn.Module) -> None:
         """Check weights and buffers once at initialization, outside the per-step timing. If the sampler's encoder
@@ -358,6 +367,23 @@ class VerifierSelector(AbstractSelector):
             if value.dtype != other.dtype or not torch.equal(value.detach().cpu(), other.detach().cpu()):
                 return f"Sampler and verifier encoder differ at {name}"
         return None
+
+    @torch.no_grad()
+    def prepare(self, candidates: torch.Tensor, context: SelectionContext) -> None:
+        """Capture the CUDA graph for this checkpoint and K (B = 1) from the first step's inputs."""
+        from diffusion_planner.scorer.cuda_graph_verifier import CudaGraphTimestepNetwork
+        from diffusion_planner.scorer.lane_features import step_lane_features
+        from diffusion_planner.scorer.model import HORIZON
+
+        if not self._cuda_graph or self._model.timestep_runner is not None:
+            return
+        inputs = {k: v.to(self._device) for k, v in context.inputs.items()}
+        plans = candidates[:, :, 0].to(self._device).float()
+        memory, mask = self._model.encode(inputs, self._context_encoding(context))
+        scalars = step_lane_features(inputs, plans, HORIZON, prune=self._model.prune_lanes)["scalars"]
+        runner = CudaGraphTimestepNetwork(self._model)
+        self.preparation = runner.prepare(memory, mask, plans, scalars)
+        self._model.timestep_runner = runner
 
     def _context_encoding(self, context: SelectionContext) -> Optional[torch.Tensor]:
         if context.encoding is None or not self._reuse_encoding or not self._model.use_scene or self._encoding_mismatch:
@@ -389,9 +415,9 @@ class VerifierExpertProgressSelector(VerifierSelector):
     """
 
     def __init__(self, ckpt_path: str, args_file: str, device: str = "cuda", raw_source: str = "predicted",
-                 reuse_encoding: bool = True, prune_lanes: bool = False):
+                 reuse_encoding: bool = True, prune_lanes: bool = False, cuda_graph: bool = False):
         super().__init__(ckpt_path=ckpt_path, args_file=args_file, device=device, reuse_encoding=reuse_encoding,
-                         prune_lanes=prune_lanes)
+                         prune_lanes=prune_lanes, cuda_graph=cuda_graph)
         assert raw_source in ("predicted", "computed"), f"raw_source must be predicted or computed, got {raw_source}"
         self._raw_source = raw_source
         self.last_estimate = None
