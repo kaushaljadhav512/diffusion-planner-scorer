@@ -41,3 +41,10 @@ equal to its training seed (CLS):
 
 Seed 0 is the best non-reactive, seed 2 the best reactive. Because training seed and sampling seed move together,
 these per-seed gaps mix checkpoint quality with sampling luck.
+
+## `ps_safety_nolane` (speed experiment 5, 2026-11-30)
+
+The `ps_safety` command above without `--step-lane scalars` (no per-step lane features), seed 0 only so far. Best epoch
+16 of 30: validation regret 0.0230, collision / TTC pair acc 0.784 / 0.786, drivable pair acc 0.509. SHA-256 of
+`best.pt`: `27b3e14f8812bb6c71d5ccc33898e11474a42990474d85009bd3d0ef265aed94`. Results and closed-loop status:
+`docs/run_status.md`, "Speed experiment 5".
