@@ -12,7 +12,7 @@ The plan is two experiments and two stretch experiments. Nothing else is planned
 
 | # | Direction | Kind | Status |
 | --- | --- | --- | --- |
-| 1 | Speed optimization | main | in progress: experiments 1, 2a and 4 implemented on branch `speed-experiments` (PR #2), not merged; experiment 5 (no lane features) closed: 75.92 CLS at 5.1 ms (`speed-exp5-nolane`); 2c (raster) 78.21 CLS at 7.35 / 10.15 ms, seeds 1-2 running (`raster-lane-features`) |
+| 1 | Speed optimization | main | 1, 2a and 4 merged: 3.59 / 4.53 ms selection at K = 16 / 64 (cached scenes); 2b and 3 removed; 5 (no lane features) closed at 75.92 CLS; 2c (raster) closed, not merged: 78.11 ± 0.13 CLS, 7.35 / 10.15 ms; closed-loop re-timing next |
 | 2 | K ablation (number of candidates) | main | steps 2 and 3 done: `pdm_sl` 77.09 → 79.35 from K = 4 to 64, flat after 32; S1-EP falls to 75.27 at K = 64; `ps_safety` flat at about 77 (77.90 at K = 4, 76.97 at K = 64), ties `pdm_sl` at equal time |
 | 3 | Lane tokens in cross-attention | stretch | attention diagnostic done; retraining ablation not started |
 | 4 | Per-step agent scalars | stretch | designed, not started |
@@ -50,11 +50,13 @@ Experiments, in order of payoff. 1–4 leave the picks unchanged, except option 
 
 With 1–4, `ps_safety` would select in about 3 ms per step (estimate, unmeasured), about 10× faster than PDM+SL.
 
-**Status.** Branch `speed-experiments` (PR #2) implements 1, 2a and 4 with benchmarks and tests
-(`docs/speed_experiments.md` on that branch). Remaining: 3, then a clean closed-loop re-timing of `ps_safety` at
-K = 4, 16 and 64 on an otherwise idle GPU. The scale-out batch runs logged 36 ms per selection in reactive mode,
-against 7.7 ms clean; the re-timing should explain that. PR #2 also carries commits with a `Co-authored-by: Claude`
-trailer; strip it before merging (squash merge).
+**Status (2026-12-01).** 1, 2a and 4 are merged (method in [speed_experiments.md](speed_experiments.md), results in
+[run_status.md](run_status.md), "Speed experiments 1–4"): 3.59 ms at K = 16 and 4.53 ms at K = 64 on cached scenes.
+2b failed its correctness check and 3 gave no consistent gain; both were removed. 5 (no lane features) and 2c
+(raster, needs retraining) are closed; 2c matched `ps_safety` but 2a already removes most of the K = 64 lane cost
+without retraining. Remaining: a clean closed-loop re-timing of `ps_safety` with 1 + 2a + 4 at K = 4, 16 and 64 on
+an otherwise idle GPU. The scale-out batch runs logged 36 ms per selection in reactive mode, against 7.7 ms clean;
+the re-timing should explain that.
 
 ## 2. K ablation: number of candidates
 

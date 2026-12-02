@@ -321,8 +321,27 @@ selection timing (single worker, idle GPU, 10 scenarios, median over scenarios o
 
 Dropping the lane features saves 2.7 ms per step at K = 16 and 11.2 at K = 64, and costs 3.7 CLS against `ps_safety`'s
 seed 0 (1.5 against its 3-seed mean). It scores below vanilla DP (77.43) and about where w6 did, so the lane features
-are worth their cost; the signed-distance raster (speed experiment 2c, branch `raster-lane-features`, 78.21 at 7.35 /
-10.15 ms) keeps most of the score. Closed on 2026-12-01 without seeds 1 and 2.
+are worth their cost; the signed-distance raster (speed experiment 2c, below) keeps the score. Closed on 2026-12-01
+without seeds 1 and 2.
+
+## Speed experiment 2c: signed-distance raster lane features (2026-12-01, closed, not merged)
+
+`--step-lane raster`: the corner and route signed distances, on-route flag and lane count among the 14 per-step lane
+scalars read from per-scene rasters (0.2 m, over the candidates' bounding box) instead of exact polygon tests; needs
+retraining. Code, checkpoints (`results/verifier/ps_safety_raster/`, seeds 0–2), `scripts/bench_raster.py` and
+`results/raster_bench.json` stay on branch `raster-lane-features` (Shubham, PR #4). Feature accuracy on 100 validation
+scenes: corner error p99 0.06–0.07 m, max 0.11 m; lane count agrees on 96–98% of states.
+
+| Test14-hard-100 NR, 3 seeds | CLS | Collision-free | TTC | Drivable | Select ms, K = 16 | Select ms, K = 64 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ps_safety` | 77.45 ± 1.96 | 88.5 | 79.7 | 95.0 | 7.76 | 16.82 |
+| `ps_safety_raster` | 78.11 ± 0.13 | 88.7 | 79.3 | 96.0 | 7.35 | 10.15 |
+
+Per seed, raster 78.21 / 78.15 / 77.96 against 79.64 / 76.85 / 75.85. The raster is not worse than `ps_safety` and
+is much steadier across seeds, but with 100 scenarios it does not show it is better. Its speed-up is mostly at
+K = 64, where lane pruning (experiment 2a) already cuts the lane features from 9.5 to 2.2 ms without retraining, so
+it was not merged. Training is slower (about 5.5 against 3.9 min per epoch). Timings are clean single-worker
+closed-loop selection on an RTX 5080 (`results/runtime_speed_exp5_2c.csv`).
 
 ## Earlier checks: learning curve and reactive agreement (2026-11-11)
 
@@ -402,10 +421,10 @@ candidate when candidates are scored against reactive IDM agents that respond to
 
 Details and gates in [future_directions.md](future_directions.md). Two experiments, two stretch:
 
-1. **Speed optimization:** experiments 1, 2a and 4 on branch `speed-experiments` (PR #2); then route progress on the
-   GPU and a clean re-timing of `ps_safety` at K = 4 / 16 / 64.
-2. **K ablation:** `first` and `pdm_sl` at K = 4–64 done on branch `k-ablation` (PR #1); `ps_safety` at K = 4 / 8 /
-   32 / 64 next.
+1. **Speed optimization:** experiments 1, 2a and 4 merged (3.59 / 4.53 ms at K = 16 / 64, cached scenes); next a
+   clean closed-loop re-timing of `ps_safety` with them at K = 4 / 16 / 64.
+2. **K ablation:** done for `first`, `pdm_sl`, S1-EP and `ps_safety` at K = 4–64; next, CLS against selection ms and
+   the deciding points on the full Test14-hard.
 3. Stretch: lane tokens in cross-attention (diagnostic done, retraining ablation next).
 4. Stretch: per-step agent scalars.
 
