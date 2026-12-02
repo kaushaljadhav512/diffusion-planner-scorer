@@ -19,7 +19,7 @@
 #   dp_k only:
 #   K=N            candidates per step (default 16)
 #   SELECTOR=s     first | random | pdm | pdm_sl | oracle | label | verifier (default first)
-#                    verifier: learned verifier, checkpoint VERIFIER_CKPT (default results/verifier/w3_oracle/best.pt)
+#                    verifier: learned verifier, checkpoint VERIFIER_CKPT (default results/verifier/ps_safety/best.pt)
 #                    pdm_sl: PDM plus nuPlan's speed-limit metric, CLS weights
 #                    oracle: PDM with logged futures, nr only
 #                    label:  drives with PDM and records verifier labels to LABEL_DIR, nr only (diffusion_planner/scorer/labels.py)
@@ -102,7 +102,7 @@ case "$PLANNER" in
       verifier)
         SELECTOR_TARGET=probe_selector.VerifierProbe
         SELECTOR_ARGS+=(
-          "++planner.diffusion_planner_k.selector.ckpt_path=$DP_ROOT/${VERIFIER_CKPT:-results/verifier/w3_oracle/best.pt}"
+          "++planner.diffusion_planner_k.selector.ckpt_path=$DP_ROOT/${VERIFIER_CKPT:-results/verifier/ps_safety/best.pt}"
           "++planner.diffusion_planner_k.selector.args_file=$DP_ROOT/checkpoints/args.json"
           "++planner.diffusion_planner_k.selector.device=$DP_DEVICE"
         ) ;;

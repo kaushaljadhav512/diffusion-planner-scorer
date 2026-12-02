@@ -1,7 +1,9 @@
 # S1-EP
 
-S1-EP is S1 retrained on a CLS-style target: PDM+SL's constant-velocity labels for every metric except progress,
-which is scored against the ego's own constant-velocity progress (E) using progress computed exactly from the plan.
+S1-EP is S1 retrained on a CLS-style target. It is the base of the final learned selector, `ps_safety`, which keeps
+this target and adds per-step collision and TTC labels ([verifier_architecture.md](verifier_architecture.md)).
+
+The target is PDM+SL's constant-velocity labels for every metric except progress, which is scored against the ego's own constant-velocity progress (E) using progress computed exactly from the plan.
 The network only learns safety, TTC, speed limit and comfort. Model details: [verifier_architecture.md](verifier_architecture.md).
 
 ![S1-EP scoring per planning step: learned and computed paths](s1_ep_architecture_overview.png)
@@ -70,12 +72,13 @@ simulations successful):
 - +1.24 over S1, paired by seed (+0.88, +3.00, −0.15), within seed noise; +1.31 over applying E at inference only,
   positive in every seed, so retraining matters.
 - The gain is comfort (+7.0 points). Collisions and TTC barely move: the target removes the speed pull but does not
-  sharpen collision ranking. Route progress stays 3.5 points below S1, likely partly from E = 0 at standstill.
+  sharpen collision ranking. Route progress stays 3.5 points below S1. A floor on E for a stopped ego was tested
+  rule-based afterwards and did not help, so E = 0 at standstill is not the main cause.
 - Offline: validation regret against the new target 0.0196 ± 0.0009, top-1 0.891, drivable pair accuracy 0.667; best
   epochs 7–15 of 30, so later epochs overfit. Not comparable with S1's regret (different target).
 
-Next: per-step collision labels, a pairwise collision loss and per-step agent features on top of S1-EP, and a minimum
-E for a stopped ego ([future_directions.md](future_directions.md)).
+What came next: per-step collision and TTC labels on top of S1-EP gave `ps_safety` (77.45 ± 1.96 on hard-100;
+76.26 ± 0.53 on the full Test14-hard), the final learned selector ([run_status.md](run_status.md)).
 
 ## Reproduce
 

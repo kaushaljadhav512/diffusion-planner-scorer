@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Verifier learning curve: train on a fraction of the training scenarios, evaluate on the same validation
-# scenarios (split seed 0, as w3_oracle), and summarize held-out regret / top-1 against the fraction.
+# scenarios (split seed 0, as every verifier run), and summarize held-out regret / top-1 against the fraction.
 #
 #   DATA=~/nuplan/labels/train-labels-2k bash scripts/run_learning_curve.sh [extra train.py args]
 #
