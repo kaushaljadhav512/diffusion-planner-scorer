@@ -13,7 +13,7 @@ The plan is two experiments and two stretch experiments. Nothing else is planned
 | # | Direction | Kind | Status |
 | --- | --- | --- | --- |
 | 1 | Speed optimization | main | in progress: experiments 1, 2a and 4 implemented on branch `speed-experiments` (PR #2), not merged; experiment 5 (no lane features) closed: 75.92 CLS at 5.1 ms (`speed-exp5-nolane`); 2c (raster) 78.21 CLS at 7.35 / 10.15 ms, seeds 1-2 running (`raster-lane-features`) |
-| 2 | K ablation (number of candidates) | main | step 2 done for `first` and `pdm_sl` on branch `k-ablation` (PR #1, not merged); `ps_safety` at other K next |
+| 2 | K ablation (number of candidates) | main | steps 2 and 3 done: `pdm_sl` 77.09 → 79.35 from K = 4 to 64, flat after 32; S1-EP falls to 75.27 at K = 64; `ps_safety` flat at about 77 (77.90 at K = 4, 76.97 at K = 64), ties `pdm_sl` at equal time |
 | 3 | Lane tokens in cross-attention | stretch | attention diagnostic done; retraining ablation not started |
 | 4 | Per-step agent scalars | stretch | designed, not started |
 
@@ -67,7 +67,7 @@ which means different K. Questions:
 - Which is better at equal selection time? The verifier selects in 6.6 / 7.7 / 16.8 ms at K = 4 / 16 / 64 (measured
   for S1-EP, same network as `ps_safety`), PDM+SL in 16.8 / 30.6 / 88.3 ms.
 
-**Step 2 for `first` and `pdm_sl` (done, PR #1, not merged).** Test14-hard-100, non-reactive, noise 1.5, 3 seeds:
+**Step 2 for `first` and `pdm_sl` (done).** Test14-hard-100, non-reactive, noise 1.5, 3 seeds:
 
 | K | `first` | `pdm_sl` |
 | --- | --- | --- |
@@ -78,17 +78,19 @@ which means different K. Questions:
 | 64 | 75.32 ± 1.67 | 79.35 ± 0.09 |
 
 `pdm_sl` gains up to about K = 32 and then flattens; the gain is in collisions and TTC. At equal selection time
-(16.8 ms), `ps_safety` at K = 64 has to beat `pdm_sl` at K = 4 (77.09). PR #1's commit also carries a
-`Co-authored-by: Claude` trailer; strip it before merging.
+(16.8 ms), `ps_safety` at K = 64 has to beat `pdm_sl` at K = 4 (77.09).
+
+**Step 3 for S1-EP and `ps_safety` (done).** Neither learned selector gains from K: S1-EP falls to 75.27 at K = 64
+(winner's curse) and `ps_safety` stays at about 77, with all K-to-K differences inside seed noise. At equal selection
+time (16.8 ms), `ps_safety` at K = 64 ties `pdm_sl` at K = 4 (76.97 vs 77.09). Tables in
+[run_status.md](run_status.md), "K ablation, step 3".
 
 **Next.**
 
-1. `ps_safety` (seed-0 checkpoint) at K ∈ {4, 8, 32, 64}, same settings, sampling seeds 0–2: 12 runs, about 2 h. No
-   retraining: candidates are scored independently and the progress target uses ego speed, not the best of the K.
-2. Report CLS against selection ms per step, one curve per selector, using the clean timings from direction 1.
-3. Confirm the deciding points on the full Test14-hard (for example `ps_safety` at K = 64 against `pdm_sl` at K = 4
+1. Report CLS against selection ms per step, one curve per selector, using the clean timings from direction 1.
+2. Confirm the deciding points on the full Test14-hard (for example `ps_safety` at K = 64 against `pdm_sl` at K = 4
    and 16).
-4. Optional, offline: subsample k of the 16 validation candidates (k = 2, 4, 8, 16) and report regret and top-1 of
+3. Optional, offline: subsample k of the 16 validation candidates (k = 2, 4, 8, 16) and report regret and top-1 of
    `ps_safety`, PDM+SL and random against k.
 
 Sampling cost is nearly flat in K (25.5 → 30.2 ms from K = 4 to 64); noise stays at 1.5.
