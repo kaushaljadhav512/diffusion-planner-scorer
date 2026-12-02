@@ -58,6 +58,7 @@ def test_multisample_planner_passes_sampler_encoding_to_selector(monkeypatch):
     planner._planner, planner._K, planner._noise_scale, planner._steps = object(), 2, 1.5, 10
     planner._scenario = None
     planner._sampling_runtimes, planner._selection_runtimes = [], []
+    planner._selector_prepared = False
     inputs = {"ego_current_state": torch.zeros(1, 10)}
     planner.planner_input_to_model_inputs = lambda current_input: inputs
     planner.observation_normalizer = lambda value: value
@@ -77,3 +78,8 @@ def test_multisample_planner_passes_sampler_encoding_to_selector(monkeypatch):
     assert context.encoding is encoding and context.inputs is inputs
     assert torch.equal(result, candidates[:, 1])
     assert len(planner._sampling_runtimes) == len(planner._selection_runtimes) == 1
+    # The selector is prepared once, on the first step, with that step's candidates and context
+    assert planner._selector.prepare.call_count == 1
+    assert planner._selector.prepare.call_args.args[1] is context
+    planner.compute_planner_trajectory(current_input)
+    assert planner._selector.prepare.call_count == 1
