@@ -194,7 +194,7 @@ def step_lane_features(inputs: Dict[str, torch.Tensor], candidates: torch.Tensor
             for key in ("route_lanes", "route_lanes_speed_limit", "route_lanes_has_speed_limit"):
                 if key in scene:
                     scene[key] = scene[key][:, route_idx]
-            outputs.append(step_lane_features(scene, candidates[b:b + 1], horizon)["scalars"])
+            outputs.append(step_lane_features(scene, candidates[b:b + 1], horizon, chunk=chunk)["scalars"])
         return {"scalars": torch.cat(outputs, dim=0)}
 
     center_l, left_l, right_l, valid = polylines(inputs["lanes"])               # [B, L, N, 2], [B, L]

@@ -261,9 +261,21 @@ def test_encoding_reuse_rejects_incompatible_encoder(config, monkeypatch, mismat
         model.encoder.register_buffer("probe", torch.tensor(1))
     else:
         dp.encoder.train()
-    with pytest.raises(ValueError, match="encoder"):
+    with pytest.warns(UserWarning, match="encoder"):
         selector.configure_sampler_encoder(dp.encoder)
     assert not selector._encoding_verified
+
+    # A mismatch falls back to the verifier's own encoder instead of aborting the run
+    inputs = _scene_inputs(config, batch=1)
+    with torch.no_grad():
+        encoding = torch.zeros_like(model.encoder(inputs)["encoding"])
+    calls = []
+    hook = model.encoder.register_forward_hook(lambda *args: calls.append(1))
+    try:
+        selector.select(torch.randn(1, K, 1, T, 4), SelectionContext(inputs=inputs, encoding=encoding))
+    finally:
+        hook.remove()
+    assert len(calls) == 1
 
 
 def test_encoding_reuse_requires_weight_check(config, monkeypatch):

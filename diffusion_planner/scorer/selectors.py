@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Dict, List, Optional
+import warnings
 
 import torch
 
@@ -329,26 +330,37 @@ class VerifierSelector(AbstractSelector):
         self._model.prune_lanes = prune_lanes
         self._reuse_encoding = reuse_encoding
         self._encoding_verified = False
+        self._encoding_mismatch = False
 
     def configure_sampler_encoder(self, encoder: torch.nn.Module) -> None:
-        """Check weights and buffers once at initialization, outside the per-step timing."""
+        """Check weights and buffers once at initialization, outside the per-step timing. If the sampler's encoder
+        does not match the verifier's, warn and fall back to the verifier's own encoder for this scenario."""
         self._encoding_verified = False
+        self._encoding_mismatch = False
         if not self._reuse_encoding or not self._model.use_scene:
             return
+        mismatch = self._encoder_mismatch(encoder)
+        if mismatch is not None:
+            warnings.warn(f"{mismatch}; encoding reuse disabled, the verifier runs its own encoder")
+            self._encoding_mismatch = True
+            return
+        self._encoding_verified = True
+
+    def _encoder_mismatch(self, encoder: torch.nn.Module) -> Optional[str]:
         if encoder.training or self._model.encoder.training:
-            raise ValueError("Encoding reuse requires both encoders in eval mode")
+            return "Encoding reuse requires both encoders in eval mode"
         sampler_state = encoder.state_dict()
         verifier_state = self._model.encoder.state_dict()
         if sampler_state.keys() != verifier_state.keys():
-            raise ValueError("Sampler and verifier encoder state keys differ; disable reuse_encoding")
+            return "Sampler and verifier encoder state keys differ"
         for name, value in sampler_state.items():
             other = verifier_state[name]
             if value.dtype != other.dtype or not torch.equal(value.detach().cpu(), other.detach().cpu()):
-                raise ValueError(f"Sampler and verifier encoder differ at {name}; disable reuse_encoding")
-        self._encoding_verified = True
+                return f"Sampler and verifier encoder differ at {name}"
+        return None
 
     def _context_encoding(self, context: SelectionContext) -> Optional[torch.Tensor]:
-        if context.encoding is None or not self._reuse_encoding or not self._model.use_scene:
+        if context.encoding is None or not self._reuse_encoding or not self._model.use_scene or self._encoding_mismatch:
             return None
         if not self._encoding_verified:
             raise ValueError("Call configure_sampler_encoder before reusing its encoding")
