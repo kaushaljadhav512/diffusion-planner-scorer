@@ -34,6 +34,8 @@
 #                    oracle_ep: oracle_sl with nuPlan's expert-relative progress + ego_is_making_progress, nr only;
 #                               per-step picks under both definitions go to ORACLE_STATS_DIR if set
 #                    label:  drives with PDM and records verifier labels to LABEL_DIR, nr only (diffusion_planner/scorer/labels.py)
+#   VERIFIER_FAST=1 verifier only: speed experiments 2a (lane pruning) and 4 (CUDA graph replay) on top of
+#                  encoding reuse (always on); picks are unchanged. Appends _fast to the run name.
 #   VERIFIER_TAG=t verifier only: appended to the run name (dp_k<K>_verifier_<t>...) so runs of different checkpoints
 #                  are kept apart, e.g. VERIFIER_TAG=s1
 #   LABEL_DIR=d    label output dir (default $NUPLAN_HOME/labels/<split>); LABEL_DRIVE=pdm | pdm_sl (default pdm_sl)
@@ -140,6 +142,12 @@ case "$PLANNER" in
         ) ;;
       *) echo "unknown SELECTOR $SELECTOR (first | random | pdm | pdm_sl | pdm_sl_ep | pdm_sl_ep_<median|first|cv|ca> | oracle | oracle_sl | oracle_ep | label | verifier | verifier_ep_cv)"; exit 1 ;;
     esac
+    if [ "${VERIFIER_FAST:-0}" = 1 ] && [ "${SELECTOR#verifier}" != "$SELECTOR" ]; then
+      SELECTOR_ARGS+=(
+        "++planner.diffusion_planner_k.selector.prune_lanes=true"
+        "++planner.diffusion_planner_k.selector.cuda_graph=true"
+      )
+    fi
     # SELECTOR_TARGET_OVERRIDE=module.Class swaps in a subclass of the selector above with the same arguments
     # (e.g. scripts/viz/record_selectors.py, with PYTHONPATH including scripts/viz)
     SELECTOR_TARGET="${SELECTOR_TARGET_OVERRIDE:-$SELECTOR_TARGET}"
@@ -149,6 +157,7 @@ case "$PLANNER" in
     esac
     NAME="dp_k${K}_${SELECTOR}"
     [ "${SELECTOR#verifier}" = "$SELECTOR" ] || [ -z "${VERIFIER_TAG:-}" ] || NAME="${NAME}_${VERIFIER_TAG}"
+    [ "${SELECTOR#verifier}" = "$SELECTOR" ] || [ "${VERIFIER_FAST:-0}" != 1 ] || NAME="${NAME}_fast"
     [ "$NOISE" = "0.5" ] || NAME="${NAME}_noise${NOISE/,/-}"
     [ "$SEED" = "0" ] || NAME="${NAME}_seed${SEED}"
     PLANNER_ARGS=(
